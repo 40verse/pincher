@@ -2,6 +2,7 @@
 // each SVG by drawing it with resvg and comparing with the original.
 //   RUNS=20  SECONDS=60  PINCHER=path  PYTHON="python3"  PICTURES=folder
 //   POTRACE=path adds Potrace, on the black and white picture only.
+//   PICTURE=name TOOL=name reruns one part and keeps the other results.
 //   CRABHIVE=path/to/mod.js adds CRABHIVE's own tracer, which is not public.
 // Time is pixels in, SVG text out: no file reading or picture decoding. For
 // black and white it is the whole command, since Potrace reports nothing less.
@@ -9,7 +10,7 @@
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { cpus, release } from 'node:os'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 const { initWasm, Resvg } = await import('@resvg/resvg-wasm')
 await initWasm(readFileSync(createRequire(import.meta.url).resolve('@resvg/resvg-wasm/index_bg.wasm')))
 const env = process.env, RUNS = +(env.RUNS || 20), SECONDS = +(env.SECONDS || 60), dir = env.PICTURES || 'pictures', out = 'race-out'
@@ -51,19 +52,26 @@ const judge = (px, svg) => {
   return { off: sum / n, same: (near / n) * 100 }
 }
 
-const rows = []
-for (const name of readdirSync(dir).filter((n) => n.endsWith('.png')).map((n) => n.slice(0, -4))) {
+const part = env.PICTURE || env.TOOL, saved = `${out}/results.json`
+const rows = part && existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')).rows : []
+const names = readdirSync(dir).filter((n) => n.endsWith('.png')).map((n) => n.slice(0, -4))
+for (const name of names) {
+  if (env.PICTURE && name !== env.PICTURE) continue
   const png = `${dir}/${name}.png`, head = readFileSync(png), px = { width: head.readUInt32BE(16), height: head.readUInt32BE(20), data: new Uint8ClampedArray(readFileSync(`${dir}/${name}.rgba`)) }
   for (const [tool, go] of Object.entries(name === 'stamp' ? plain : tools)) {
+    if (env.TOOL && tool !== env.TOOL) continue
     const file = `${out}/${name}-${tool.replace(/\W+/g, '-')}.svg`, t = (await go(png, file, px)).sort((a, b) => a - b), svg = readFileSync(file, 'utf8')
     const row = { picture: name, size: `${px.width}x${px.height}`, tool, ms: t[t.length >> 1], fastest: t[0], slowest: t.at(-1), runs: t.length, ...judge(px, svg), kB: svg.length / 1000, shapes: (svg.match(/<path/g) || []).length }
     if (name === 'stamp') row.timed = 'whole command'
-    rows.push(row)
+    const old = rows.findIndex((r) => r.picture === name && r.tool === tool)
+    if (old < 0) rows.push(row); else rows[old] = row
     console.log(`${name.padEnd(8)} ${tool.padEnd(24)} ${row.ms.toFixed(1).padStart(8)} ms (${t[0].toFixed(1)} to ${t.at(-1).toFixed(1)})  off by ${row.off.toFixed(2)}  unnoticeable ${row.same.toFixed(1)}%  ${row.kB.toFixed(0)} kB  ${row.shapes} shapes`)
   }
 }
 const machine = `${cpus()[0].model.trim()}, ${cpus().length} threads, Linux ${release()}`, date = new Date().toISOString().slice(0, 10)
-writeFileSync(`${out}/results.json`, JSON.stringify({ machine, date, rows }, null, 1))
+const order = [...Object.keys(tools), ...Object.keys(plain)]
+rows.sort((a, b) => names.indexOf(a.picture) - names.indexOf(b.picture) || order.indexOf(a.tool) - order.indexOf(b.tool))
+writeFileSync(saved, JSON.stringify({ machine, date, rows }, null, 1))
 
 // The same numbers as tables, for reading.
 const ms = (v) => (v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')), kB = (v) => (v < 1000 ? `${Math.round(v)} kB` : `${(v / 1000).toFixed(1)} MB`)
