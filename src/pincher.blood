@@ -1,6 +1,7 @@
 namespace pincher
 
 /// What to aim for. The defaults suit most pictures.
+@derive(Copy)
 pub struct Options {
     colours: u64 = 64,
     /// Long side of the working picture, in pixels.

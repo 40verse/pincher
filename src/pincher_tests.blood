@@ -88,18 +88,18 @@ fn rough(x: u64, y: u64, seed: u64) -> [u8; 4] {
 }
 
 test "one flat colour is one shape in that colour" { provide { std.tasks.PoolTasks } {
-    let s = drawn(paint(40, 30, |x, y| { [12, 34, 56, 255] }), Options { })
+    let s = drawn(paint(40, 30, |_x, _y| { [12, 34, 56, 255] }), Options { })
     assert s.contains("viewBox=\"0 0 400 300\"")
     assert s.contains("fill=\"#0c2238\"")
 } }
 
 test "a see-through picture draws nothing" { provide { std.tasks.PoolTasks } {
-    let s = drawn(paint(20, 20, |x, y| { [255, 0, 0, 0] }), Options { })
+    let s = drawn(paint(20, 20, |_x, _y| { [255, 0, 0, 0] }), Options { })
     assert !s.contains("<path")
 } }
 
 test "see-through parts stay see-through" { provide { std.tasks.PoolTasks } {
-    let s = drawn(paint(40, 40, |x, y| { if x < 20 { [200, 30, 30, 255] } else { [0, 0, 0, 0] } }), Options { })
+    let s = drawn(paint(40, 40, |x, _y| { if x < 20 { [200, 30, 30, 255] } else { [0, 0, 0, 0] } }), Options { })
     assert s.contains("fill=\"#c81e1e\"")
     assert !s.contains("M0 0H")
 } }
@@ -199,7 +199,7 @@ test "a photo is turned the way its note says" {
 }
 
 test "a single pixel works" { provide { std.tasks.PoolTasks } {
-    assert covered(paint(1, 1, |x, y| { [9, 9, 9, 255] }), Options { }) == 2000
+    assert covered(paint(1, 1, |_x, _y| { [9, 9, 9, 255] }), Options { }) == 2000
 } }
 
 test "a speck that stands out is kept and a faint one melts" { provide { std.tasks.PoolTasks } {
@@ -210,7 +210,7 @@ test "a speck that stands out is kept and a faint one melts" { provide { std.tas
 } }
 
 test "a smooth ramp becomes one blend, not a stack of bands" { provide { std.tasks.PoolTasks } {
-    let s = drawn(paint(200, 60, |x, y| { [(40 + x).to_u8(), 60, 120, 255] }), Options { colours: 1 })
+    let s = drawn(paint(200, 60, |x, _y| { [(40 + x).to_u8(), 60, 120, 255] }), Options { colours: 1 })
     assert s.contains("<linearGradient")
 } }
 
@@ -221,7 +221,7 @@ test "the shape budget holds" { provide { std.tasks.PoolTasks } {
 } }
 
 test "shrinking keeps the proportions and never grows a picture" { provide { std.tasks.PoolTasks } {
-    let p = paint(100, 50, |x, y| { [100, 100, 100, 255] })
+    let p = paint(100, 50, |_x, _y| { [100, 100, 100, 255] })
     let half = shrink(p, 50)
     let same = shrink(p, 500)
     assert half.w == 50 && half.h == 25 && half.px[0] == 100

@@ -236,7 +236,7 @@ fn Pen.fit(mut s: Pen, lo: u64, hi: u64, wide: f32) -> u64 {
         if i > lo { long = long + reach(s.x[i] - s.x[i - 1], s.y[i] - s.y[i - 1]) }
         s.u.push(long)
     }
-    for i in 0..s.u.len() { s.u[i] = s.u[i] / long }
+    for u in mut s.u { u = u / long }
     for round in 0..4 {
         let tt: f32 = 0.0
         let tq: f32 = 0.0

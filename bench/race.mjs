@@ -62,4 +62,15 @@ for (const name of readdirSync(dir).filter((n) => n.endsWith('.png')).map((n) =>
     console.log(`${name.padEnd(8)} ${tool.padEnd(24)} ${row.ms.toFixed(1).padStart(8)} ms (${t[0].toFixed(1)} to ${t.at(-1).toFixed(1)})  off by ${row.off.toFixed(2)}  unnoticeable ${row.same.toFixed(1)}%  ${row.kB.toFixed(0)} kB  ${row.shapes} shapes`)
   }
 }
-writeFileSync(`${out}/results.json`, JSON.stringify({ machine: `${cpus()[0].model}, ${cpus().length} threads, Linux ${release()}`, date: new Date().toISOString().slice(0, 10), rows }, null, 1))
+const machine = `${cpus()[0].model.trim()}, ${cpus().length} threads, Linux ${release()}`, date = new Date().toISOString().slice(0, 10)
+writeFileSync(`${out}/results.json`, JSON.stringify({ machine, date, rows }, null, 1))
+
+// The same numbers as tables, for reading.
+const ms = (v) => (v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')), kB = (v) => (v < 1000 ? `${Math.round(v)} kB` : `${(v / 1000).toFixed(1)} MB`)
+let md = `# Results\n\n${date}, on ${machine}.\n`
+for (const p of new Set(rows.map((r) => r.picture))) {
+  const own = rows.filter((r) => r.picture === p)
+  md += `\n## ${p}, ${own[0].size}${own[0].timed ? ` (${own[0].timed})` : ''}\n\n| Tool | Time, ms | Fastest to slowest | Runs | Colour error | Looks the same | File | Shapes |\n|---|--:|--:|--:|--:|--:|--:|--:|\n`
+  for (const r of own) md += `| ${r.tool} | ${ms(r.ms)} | ${ms(r.fastest)} to ${ms(r.slowest)} | ${r.runs} | ${r.off.toFixed(2)} | ${r.same.toFixed(1)}% | ${kB(r.kB)} | ${r.shapes.toLocaleString('en-US')} |\n`
+}
+writeFileSync(`${out}/results.md`, md)

@@ -239,7 +239,7 @@ fn rank(move of: Vec<u32>, g: Groups, left: u64) -> Regions needs { std.tasks.Ta
     } }
     for i in 0..g.up.len() { id[i] = id[g.up[i].to_u64()] }
     for r in 0..left { from_[r + 1] = from_[r + 1] + from_[r] }
-    std.tasks.par_for_chunks_mut(mut of, 16384, |c, mut o| { for i in 0..o.len() { o[i] = id[o[i].to_u64()] } })
+    std.tasks.par_for_chunks_mut(mut of, 16384, |_c, mut o| { for q in mut o { q = id[q.to_u64()] } })
     let at = from_.clone()
     let cells: Vec<u32> = Vec.filled(of.len(), 0)
     for i in 0..of.len() {
