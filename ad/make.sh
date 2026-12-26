@@ -59,6 +59,7 @@ case "$1" in
     trace paper "-c 8 --size 3000 --speck 3"
     trace valley "-c 96"
     node paint.mjs art
+    cp valley-crabhive.jpg art/
     ;;
   build)
     mkdir -p bin
