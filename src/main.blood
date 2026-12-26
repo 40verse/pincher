@@ -95,7 +95,7 @@ fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails
 
 fn ms(ns: u64) -> str { "${ns / 1000000}.${ns / 100000 % 10} ms" }
 
-/// Reads any picture Blood can decode, or raw RGBA from `name.WxH.rgba`.
+/// Reads any picture Blood can decode, the right way up.
 fn open(raw: [u8], name: str) -> Picture fails { Wrong } {
     let i = try { image.decode(raw, .{ max_pixels: 100000000 })? } catch {
         image.Error.Unsupported => { fail Wrong { why: "$name is not a picture I can read" } }
@@ -104,5 +104,7 @@ fn open(raw: [u8], name: str) -> Picture fails { Wrong } {
     }
     let image.Image { w, h, pixels } = move i
     if pixels.len() != w.to_u64() * h.to_u64() * 4 { fail Wrong { why: "$name decoded to an odd size" } }
-    Picture { w: w.to_u64(), h: h.to_u64(), px: move pixels }
+    let p = Picture { w: w.to_u64(), h: h.to_u64(), px: move pixels }
+    let way = facing(raw)
+    if way == 1 { p } else { upright(p, way) }
 }

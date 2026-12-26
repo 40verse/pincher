@@ -116,16 +116,20 @@ fn settle(p: Picture, ways: [u8], wide: u64, col: u64, row: u64) -> (f32, f32) {
     let ny = dx / len
     // How far along the way from one side's colour to the other's we are, on
     // average, over the pixel before the node and the pixel after it.
+    let i = under(p, fx - nx * 0.5, fy - ny * 0.5)
+    let j = under(p, fx + nx * 0.5, fy + ny * 0.5)
+    // One pixel further out each side has its full colour.
+    let a = under(p, fx - nx * 1.5, fy - ny * 1.5)
+    let b = under(p, fx + nx * 1.5, fy + ny * 1.5)
     let far: f32 = 0.0
     let way: f32 = 0.0
     for c in 0..3 {
-        let a = shade(p, fx - nx * 1.5, fy - ny * 1.5, c)
-        let b = shade(p, fx + nx * 1.5, fy + ny * 1.5, c)
-        let m = (shade(p, fx - nx * 0.5, fy - ny * 0.5, c) + shade(p, fx + nx * 0.5, fy + ny * 0.5, c)) / 2.0
-        far = far + (b - a) * (b - a)
-        way = way + (b - a) * (m - a)
+        let from_ = p.px[a * 4 + c].to_f32()
+        let to = p.px[b * 4 + c].to_f32() - from_
+        far = far + to * to
+        way = way + to * ((p.px[i * 4 + c].to_f32() + p.px[j * 4 + c].to_f32()) / 2.0 - from_)
     }
-    let t = std.f32.clamp(1.0 - 2.0 * way / std.f32.max(far, 1.0), 0.0 - REACH, REACH)
+    let t = std.f32.clamp((1.0 - 2.0 * way / std.f32.max(far, 1.0)) * len, 0.0 - REACH, REACH)
     if far <= FAINT * FAINT || std.f32.abs(t) < HARD {
         let at = stairs(ways, wide, row * wide + col)
         return (fx + at.0, fy + at.1)
@@ -144,18 +148,14 @@ fn corner(p: Picture, ways: [u8], wide: u64, col: u64, row: u64) -> bool {
     let fy = (row - 1).to_f32()
     let nx: f32 = if bits & 1 != 0 { 0.5 } else { -0.5 }
     let ny: f32 = if bits & 2 != 0 { 0.5 } else { -0.5 }
-    // The pixel inside the corner against the one across from it, and
-    // against the next one in: a soft corner fades there, a hard one does not.
-    let gap: f32 = 0.0
-    let fade: f32 = 0.0
-    for c in 0..3 {
-        let in_ = shade(p, fx + nx, fy + ny, c)
-        let out = shade(p, fx - nx, fy - ny, c)
-        let past = shade(p, fx - 3.0 * nx, fy - 3.0 * ny, c)
-        gap = gap + (in_ - out) * (in_ - out)
-        fade = fade + (past - out) * (past - out)
-    }
-    if gap < STARK * STARK || fade * 25.0 > gap { return false }
+    // One pixel is on its own here and the other three belong together. Round
+    // a soft corner those three differ, round a hard one they do not.
+    let out = under(p, fx - nx, fy - ny)
+    let apart = gap(p, under(p, fx + nx, fy + ny), out)
+    if apart < STARK * STARK { return false }
+    if gap(p, under(p, fx - 3.0 * nx, fy - 3.0 * ny), out) * 25.0 > apart { return false }
+    if gap(p, under(p, fx + nx, fy - ny), out) * 25.0 > apart { return false }
+    if gap(p, under(p, fx - nx, fy + ny), out) * 25.0 > apart { return false }
     let off = stairs(ways, wide, at)
     off.0 == 0.0 && off.1 == 0.0
 }
@@ -225,10 +225,9 @@ const FAINT: f32 = 25.0
 /// The furthest a node may move, in pixels.
 const REACH: f32 = 0.5
 
+/// The pixel under a point.
 @inline
-fn shade(p: Picture, x: f32, y: f32, c: u64) -> f32 {
-    p.px[(std.num.min(y.to_u64(), p.h - 1) * p.w + std.num.min(x.to_u64(), p.w - 1)) * 4 + c].to_f32()
-}
+fn under(p: Picture, x: f32, y: f32) -> u64 { std.num.min(y.to_u64(), p.h - 1) * p.w + std.num.min(x.to_u64(), p.w - 1) }
 
 /// Moves every node towards the middle of its neighbours by `by`, or away
 /// when `by` is below zero. One of each in turn smooths without shrinking.

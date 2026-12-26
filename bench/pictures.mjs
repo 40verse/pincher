@@ -80,3 +80,10 @@ save('poster', 768, 1152, (x, y) => {
   for (const [cx, cy, r, k] of discs) c = mix(c, k, 0.85 * clamp(r - Math.hypot(x - cx, y - cy) + 0.5))
   return c.map((v, i) => v + (hash(x, y, 200 + i) - 0.5) * 44)
 })
+
+// Black on white with no greys at all, as a rubber stamp would print.
+save('stamp', 1200, 1200, (x, y) => {
+  const d = Math.hypot(x - 600, y - 600), a = Math.atan2(y - 600, x - 600)
+  const ring = d < 560 && d > 500 + 14 * Math.cos(a * 30), leaf = d < 470 && cloud(x / 120, y / 120, 31) > 0.5, eye = Math.hypot(x - 600, y - 520) < 90
+  return ring || (leaf && !eye) || Math.hypot(x - 600, y - 520) < 55 ? [0, 0, 0] : [255, 255, 255]
+})

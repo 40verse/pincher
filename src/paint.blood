@@ -51,11 +51,14 @@ fn Patch.load(mut s: Patch, p: Picture, of: [u32], cells: [u32], id: u32) {
 
 const SAMPLE: u64 = 20000
 
+/// Fewer pixels than this cannot tell a blend from chance.
+const FEW: u64 = 12
+
 /// The best fill for the loaded region. A blend has to earn its place: it
 /// must beat the flat colour overall and on most of the pixels.
 fn Patch.fit(mut s: Patch) -> Paint {
     let n = s.x.len()
-    if n < 8 { return .Flat }
+    if n < FEW { return .Flat }
     let m = n.to_f64()
     let mx: f64 = 0.0
     let my: f64 = 0.0
@@ -191,12 +194,20 @@ fn Patch.blend(s: Patch) -> Blend {
         for k in 0..3 { ct[k] = ct[k] + t * (s.ink[i * 3 + k] - s.mid[k]).to_f64() }
     }
     if !(tt > 1.0e-6) { return none }
+    // The ends may not be much lighter or darker than anything really there.
     let e0: [f32; 3] = [0.0, 0.0, 0.0]
     let e1: [f32; 3] = [0.0, 0.0, 0.0]
     for k in 0..3 {
+        let lo: f32 = 255.0
+        let hi: f32 = 0.0
+        for i in 0..n {
+            lo = std.f32.min(lo, s.ink[i * 3 + k])
+            hi = std.f32.max(hi, s.ink[i * 3 + k])
+        }
         let slope = (ct[k] / tt).to_f32()
-        e0[k] = whole(s.mid[k] + slope * (t0 - mid))
-        e1[k] = whole(s.mid[k] + slope * (t1 - mid))
+        let over = (hi - lo) * OVER
+        e0[k] = whole(std.f32.clamp(s.mid[k] + slope * (t0 - mid), lo - over, hi + over))
+        e1[k] = whole(std.f32.clamp(s.mid[k] + slope * (t1 - mid), lo - over, hi + over))
     }
     let flat: f64 = 0.0
     let miss: f64 = 0.0
@@ -218,6 +229,9 @@ fn Patch.blend(s: Patch) -> Blend {
     if !(flat - miss > EARN * EARN * 3.0 * n.to_f64()) || wins * 10 < n * 6 { return none }
     Blend { t0, t1, c0: pack(e0), c1: pack(e1), miss: miss.to_f32() }
 }
+
+/// How far past the real colours a blend may end, as a share of their range.
+const OVER: f32 = 0.1
 
 /// How much closer, in colour steps out of 255, a blend must get.
 const EARN: f64 = 0.1
