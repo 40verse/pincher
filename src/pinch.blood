@@ -70,10 +70,20 @@ fn pinch(p: Picture, of: [u32]) -> Mesh needs { std.tasks.Tasks } {
             for d in 0..4 { if (bits >> d.to_u8()) & 1 == 1 { o[d * wide + col] = part } }
         }
     } })
+    // Most of a picture has no edge near it. Mark the groups of eight that do.
+    let busy: Vec<bool> = Vec.filled(wide * (h + 3), false)
+    std.tasks.par_for_chunks_mut(mut busy, wide, |row, mut o| {
+        let col: u64 = 1
+        while col < w + 2 {
+            let i = std.num.min(col, wide - 9)
+            for k in i..i + 8 { if ways[row * wide + k] != 0 { o[i] = true } }
+            col = col + 8
+        }
+    })
     let b: Vec<f32> = Vec.filled(a.len(), 0.0)
     for round in 0..SMOOTH {
-        slide(a, pull, wide, w, h, 0.633, mut b)
-        slide(b, pull, wide, w, h, -0.681, mut a)
+        slide(a, pull, busy, wide, w, h, 0.633, mut b)
+        slide(b, pull, busy, wide, w, h, -0.681, mut a)
     }
     let spot: Vec<u32> = Vec.filled(ways.len(), 0)
     std.tasks.par_for_chunks_mut(mut spot, wide, |row, mut o| { for col in 0..wide {
@@ -119,7 +129,7 @@ fn shade(grey: [f32], w: u64, h: u64, x: f32, y: f32) -> f32 {
 /// Moves every node towards the middle of its neighbours by `by`, or away
 /// when `by` is below zero. One of each in turn smooths without shrinking.
 /// Nodes on the picture's rim only slide along it.
-fn slide(a: [f32], pull: [f32], wide: u64, w: u64, h: u64, by: f32, mut b: Vec<f32>) needs { std.tasks.Tasks } {
+fn slide(a: [f32], pull: [f32], busy: [bool], wide: u64, w: u64, h: u64, by: f32, mut b: Vec<f32>) needs { std.tasks.Tasks } {
     std.tasks.par_for_chunks_mut(mut b, wide * 2 * BAND, |c, mut o| {
         let k = std.simd.f32x8.splat(by)
         for r in 0..o.len() / (wide * 2) {
@@ -133,13 +143,14 @@ fn slide(a: [f32], pull: [f32], wide: u64, w: u64, h: u64, by: f32, mut b: Vec<f
                 while col < w + 2 {
                     // The last group overlaps the one before instead of running over.
                     let i = std.num.min(col, wide - 9)
+                    col = col + 8
+                    if !busy[row * wide + i] { continue }
                     let here = std.simd.f32x8.load_slice(a, at + i)
                     let sum = std.simd.f32x8.load_slice(pull, e + i) * std.simd.f32x8.load_slice(a, at + i + 1)
                     sum = std.simd.f32x8.fma(std.simd.f32x8.load_slice(pull, e + wide + i), std.simd.f32x8.load_slice(a, at + i + 2 * wide), sum)
                     sum = std.simd.f32x8.fma(std.simd.f32x8.load_slice(pull, e + 2 * wide + i), std.simd.f32x8.load_slice(a, at + i - 1), sum)
                     sum = std.simd.f32x8.fma(std.simd.f32x8.load_slice(pull, e + 3 * wide + i), std.simd.f32x8.load_slice(a, at + i - 2 * wide), sum)
                     std.simd.f32x8.store_slice(std.simd.f32x8.fma(k, sum - here, here), mut o, to + i)
-                    col = col + 8
                 }
             }
             o[r * 2 * wide + 1] = 0.0

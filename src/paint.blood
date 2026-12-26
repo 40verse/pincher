@@ -19,15 +19,19 @@ struct Patch {
 }
 
 /// Loads a region. A pixel on its edge is already part neighbour, so those
-/// are left out when there are enough others.
+/// are left out when there are enough others. A huge region is judged on an
+/// even sample: its colour does not need half a million opinions.
 fn Patch.load(mut s: Patch, p: Picture, of: [u32], cells: [u32], id: u32) {
     let w = p.w
+    let step = cells.len() / SAMPLE + 1
     for all in 0..2 {
         s.x.clear()
         s.y.clear()
         s.ink.clear()
-        for c in cells {
-            let i = c.to_u64()
+        let at: u64 = 0
+        while at < cells.len() {
+            let i = cells[at].to_u64()
+            at = at + step
             let x = i % w
             let y = i / w
             if all == 0 {
@@ -44,6 +48,8 @@ fn Patch.load(mut s: Patch, p: Picture, of: [u32], cells: [u32], id: u32) {
     for i in 0..s.x.len() { for k in 0..3 { sum[k] = sum[k] + s.ink[i * 3 + k].to_f64() } }
     for k in 0..3 { s.mid[k] = (sum[k] / s.x.len().to_f64()).to_f32() }
 }
+
+const SAMPLE: u64 = 20000
 
 /// The best fill for the loaded region. A blend has to earn its place: it
 /// must beat the flat colour overall and on most of the pixels.
