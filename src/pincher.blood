@@ -29,7 +29,7 @@ pub fn trace(source: Picture, o: Options) -> Drawing needs { std.tasks.Tasks } {
     let lab = to_lab(p)
     lap(mut spent, 0, mut t)
     let pal = pick(p, lab, std.num.clamp(o.colours, 1, 256))
-    let tone = sort(p, lab, pal)
+    let tone = sharpen(sort(p, lab, pal), p)
     lap(mut spent, 1, mut t)
     let r = cut(tone, p.w, p.h, pal, o.speck, o.keep, std.num.max(o.shapes, 1))
     lap(mut spent, 2, mut t)
@@ -46,6 +46,9 @@ fn lap(mut spent: [u64; 5], i: u64, mut t: u64) {
     t = now
 }
 
+/// Shapes of this many pixels or more are painted with an undercoat.
+const BROAD: u64 = 60
+
 /// Writes the regions out, biggest first, in runs of about equal work.
 fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette) -> std.bytes.Bytes needs { std.tasks.Tasks } {
     let place: Vec<u32> = Vec.filled(r.of.len(), 0)
@@ -54,11 +57,16 @@ fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette) -> std.bytes.Bytes ne
         for i in a..r.from_[id + 1].to_u64() { place[r.cells[i].to_u64()] = (i - a).to_u32() }
     }
     let runs = Vec.new<(u64, u64)>()
+    let broad: u64 = 0
     let a: u64 = 0
     let load: u64 = 0
     for id in 0..r.len() {
-        load = load + 12 + (r.from_[id + 1] - r.from_[id]).to_u64()
-        if load > 16000 || id + 1 == r.len() {
+        let size = (r.from_[id + 1] - r.from_[id]).to_u64()
+        load = load + 12 + size
+        // The big ones come first, in runs of their own.
+        let turn = size >= BROAD && (id + 1 == r.len() || (r.from_[id + 2] - r.from_[id + 1]).to_u64() < BROAD)
+        if turn { broad = runs.len() + 1 }
+        if load > 16000 || turn || id + 1 == r.len() {
             runs.push((a, id + 1))
             a = id + 1
             load = 0
@@ -98,7 +106,12 @@ fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette) -> std.bytes.Bytes ne
         svg.push_hex(pack(back.mid).to_u64(), 6, .Lower)
         svg.push_str("\" d=\"M0 0H${w * 10}V${h * 10}H0z\"/>\n")
     }
-    for q in parts { svg.push_bytes(q) }
+    // Big shapes are painted twice. The first time their borders are wide, so
+    // wherever two of them meet, a neighbour's colour lies under the seam.
+    svg.push_str("<defs><g id=\"b\">\n")
+    for i in 0..broad { svg.push_bytes(parts[i]) }
+    svg.push_str("</g></defs>\n<use href=\"#b\" stroke-width=\"30\"/>\n<use href=\"#b\"/>\n")
+    for i in broad..parts.len() { svg.push_bytes(parts[i]) }
     svg.push_str("</g>\n</svg>\n")
     svg
 }

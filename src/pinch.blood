@@ -47,16 +47,11 @@ fn pinch(p: Picture, of: [u32]) -> Mesh needs { std.tasks.Tasks } {
     let h = p.h
     let wide = std.num.max(w + 3, 12)
     let ways = wire(of, w, h)
-    let grey: Vec<f32> = Vec.filled(w * h, 0.0)
-    std.tasks.par_for_chunks_mut(mut grey, w * BAND, |c, mut o| { for i in 0..o.len() {
-        let q = (c * w * BAND + i) * 4
-        o[i] = 0.299 * p.px[q].to_f32() + 0.587 * p.px[q + 1].to_f32() + 0.114 * p.px[q + 2].to_f32()
-    } })
     // Each row of `a` is a row of across, then a row of down.
     let a: Vec<f32> = Vec.filled(wide * 2 * (h + 3), 0.0)
     std.tasks.par_for_chunks_mut(mut a, wide * 2, |row, mut o| {
         if row > 0 && row < h + 2 { for col in 1..w + 2 {
-            let at = settle(grey, w, h, col - 1, row - 1, ways[row * wide + col])
+            let at = settle(p, col - 1, row - 1, ways[row * wide + col])
             o[col] = at.0
             o[wide + col] = at.1
         } }
@@ -103,7 +98,7 @@ fn count(bits: u8) -> u8 { (bits & 1) + ((bits >> 1) & 1) + ((bits >> 2) & 1) + 
 
 /// A soft edge says where it truly lies: a pixel 30% dark is crossed 30% of
 /// the way over. Moves a plain edge node there, by half a pixel at most.
-fn settle(grey: [f32], w: u64, h: u64, x: u64, y: u64, bits: u8) -> (f32, f32) {
+fn settle(p: Picture, x: u64, y: u64, bits: u8) -> (f32, f32) {
     let fx = x.to_f32()
     let fy = y.to_f32()
     if count(bits) != 2 { return (fx, fy) }
@@ -113,17 +108,31 @@ fn settle(grey: [f32], w: u64, h: u64, x: u64, y: u64, bits: u8) -> (f32, f32) {
     let len = std.f32.sqrt(dx * dx + dy * dy)
     let nx = 0.0 - dy / len
     let ny = dx / len
-    let p = shade(grey, w, h, fx - nx * 1.5, fy - ny * 1.5)
-    let q = shade(grey, w, h, fx + nx * 1.5, fy + ny * 1.5)
-    if std.f32.abs(p - q) <= 25.0 { return (fx, fy) }
-    let m = (shade(grey, w, h, fx - nx * 0.5, fy - ny * 0.5) + shade(grey, w, h, fx + nx * 0.5, fy + ny * 0.5)) / 2.0
-    let t = std.f32.clamp(0.5 - (m - q) / (p - q), -0.5, 0.5)
-    (fx - nx * t, fy - ny * t)
+    // How far along the way from one side's colour to the other's we are, on
+    // average, just before and just after the node.
+    let far: f32 = 0.0
+    let way: f32 = 0.0
+    for c in 0..3 {
+        let a = shade(p, fx - nx * 1.5, fy - ny * 1.5, c)
+        let b = shade(p, fx + nx * 1.5, fy + ny * 1.5, c)
+        let m = (shade(p, fx - nx * 0.5, fy - ny * 0.5, c) + shade(p, fx + nx * 0.5, fy + ny * 0.5, c)) / 2.0
+        far = far + (b - a) * (b - a)
+        way = way + (b - a) * (m - a)
+    }
+    if far <= FAINT * FAINT { return (fx, fy) }
+    let t = std.f32.clamp(0.5 - way / far, 0.0 - REACH, REACH)
+    (fx + nx * t, fy + ny * t)
 }
 
+/// Sides closer than this in colour say nothing about where the edge is.
+const FAINT: f32 = 25.0
+
+/// The furthest a node may move, in pixels.
+const REACH: f32 = 0.5
+
 @inline
-fn shade(grey: [f32], w: u64, h: u64, x: f32, y: f32) -> f32 {
-    grey[std.num.min(y.to_u64(), h - 1) * w + std.num.min(x.to_u64(), w - 1)]
+fn shade(p: Picture, x: f32, y: f32, c: u64) -> f32 {
+    p.px[(std.num.min(y.to_u64(), p.h - 1) * p.w + std.num.min(x.to_u64(), p.w - 1)) * 4 + c].to_f32()
 }
 
 /// Moves every node towards the middle of its neighbours by `by`, or away

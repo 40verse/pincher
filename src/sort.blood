@@ -175,3 +175,52 @@ fn sort(p: Picture, lab: [f32], pal: Palette) -> Vec<u32> needs { std.tasks.Task
     })
     tone
 }
+
+/// A soft edge is a mix of the colours either side of it, not a colour of its
+/// own. Gives each such pixel to the side it is closer to, so an edge is one
+/// line instead of a stack of slivers.
+fn sharpen(tone: [u32], p: Picture) -> Vec<u32> needs { std.tasks.Tasks } {
+    let w = p.w
+    let out: Vec<u32> = Vec.filled(tone.len(), 0)
+    std.tasks.par_for_chunks_mut(mut out, w, |y, mut o| { for x in 0..w {
+        let i = y * w + x
+        o[x] = tone[i]
+        if x < 3 || y < 3 || x + 3 >= w || y + 3 >= p.h { continue }
+        if tone[i - 1] == tone[i] && tone[i + 1] == tone[i] && tone[i - w] == tone[i] && tone[i + w] == tone[i] { continue }
+        let most = EDGE * EDGE
+        for d in 0..4 {
+            let step = if d == 0 { 1 } else { w + d - 2 }
+            let a = i - step
+            let b = i + step
+            // A wider edge is still one edge: look one pixel further out.
+            if gap(p, a - step, b) > gap(p, a, b) * 1.2 { a = a - step }
+            if gap(p, a, b + step) > gap(p, a, b) * 1.2 { b = b + step }
+            let c = gap(p, a, b)
+            if c <= most { continue }
+            // Speckle also lies between its neighbours by chance. A real edge
+            // has a settled colour on both sides.
+            if tone[a] != tone[a - step] && gap(p, a, a - step) > c * 0.01 { continue }
+            if tone[b] != tone[b + step] && gap(p, b, b + step) > c * 0.01 { continue }
+            // On the straight line from one side to the other, near enough.
+            // Soft edges are mixed in screen colour, so that is where to look.
+            let u = gap(p, i, a)
+            let t = (u - gap(p, i, b) + c) / (2.0 * c)
+            if t <= 0.0 || t >= 1.0 || u - t * t * c > c * 0.003 { continue }
+            most = c
+            o[x] = tone[if t < 0.5 { a } else { b }]
+        }
+    } })
+    out
+}
+
+/// The least difference between two sides that makes an edge.
+const EDGE: f32 = 50.0
+
+/// The squared difference between two pixels in screen colour.
+@inline
+fn gap(p: Picture, i: u64, j: u64) -> f32 {
+    let r = p.px[i * 4].to_f32() - p.px[j * 4].to_f32()
+    let g = p.px[i * 4 + 1].to_f32() - p.px[j * 4 + 1].to_f32()
+    let b = p.px[i * 4 + 2].to_f32() - p.px[j * 4 + 2].to_f32()
+    r * r + g * g + b * b
+}
