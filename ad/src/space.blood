@@ -1,0 +1,111 @@
+namespace ad
+
+@derive(Copy)
+struct V {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+@inline
+fn v(x: f32, y: f32, z: f32) -> V { V { x, y, z } }
+
+const ZERO: V = V { x: 0.0, y: 0.0, z: 0.0 }
+
+@inline
+fn V.add(a: V, b: V) -> V { V { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+
+@inline
+fn V.sub(a: V, b: V) -> V { V { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+
+@inline
+fn V.by(a: V, k: f32) -> V { V { x: a.x * k, y: a.y * k, z: a.z * k } }
+
+@inline
+fn V.times(a: V, b: V) -> V { V { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+
+@inline
+fn V.dot(a: V, b: V) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+@inline
+fn V.cross(a: V, b: V) -> V { V { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+
+@inline
+fn V.unit(a: V) -> V { a.by(1.0 / std.f32.sqrt(std.f32.max(a.dot(a), 1.0e-20))) }
+
+@inline
+fn V.mix(a: V, b: V, t: f32) -> V { a.by(1.0 - t).add(b.by(t)) }
+
+/// Where a thing stands and which way it faces.
+@derive(Copy)
+struct M {
+    x: V,
+    y: V,
+    z: V,
+    o: V,
+}
+
+@inline
+fn M.at(m: M, p: V) -> V { m.x.by(p.x).add(m.y.by(p.y)).add(m.z.by(p.z)).add(m.o) }
+
+@inline
+fn M.turn(m: M, p: V) -> V { m.x.by(p.x).add(m.y.by(p.y)).add(m.z.by(p.z)) }
+
+fn M.then(a: M, b: M) -> M { M { x: b.turn(a.x), y: b.turn(a.y), z: b.turn(a.z), o: b.at(a.o) } }
+
+fn put(o: V) -> M { M { x: v(1.0, 0.0, 0.0), y: v(0.0, 1.0, 0.0), z: v(0.0, 0.0, 1.0), o } }
+
+/// Turned about x, then y, then z, and set down at `o`.
+fn turned(o: V, ax: f32, ay: f32, az: f32) -> M {
+    let cx = std.f32.cos(ax)
+    let sx = std.f32.sin(ax)
+    let cy = std.f32.cos(ay)
+    let sy = std.f32.sin(ay)
+    let cz = std.f32.cos(az)
+    let sz = std.f32.sin(az)
+    M {
+        x: v(cy * cz, cy * sz, 0.0 - sy),
+        y: v(sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy),
+        z: v(cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy),
+        o,
+    }
+}
+
+/// How far `t` has come from `a` to `b`, from 0 to 1.
+@inline
+fn ramp(t: f32, a: f32, b: f32) -> f32 { std.f32.max(0.0, std.f32.min(1.0, (t - a) / (b - a))) }
+
+@inline
+fn smooth(t: f32, a: f32, b: f32) -> f32 {
+    let k = ramp(t, a, b)
+    k * k * (3.0 - 2.0 * k)
+}
+
+/// Fast at first, then settling.
+@inline
+fn settle(t: f32, a: f32, b: f32) -> f32 {
+    let k = 1.0 - ramp(t, a, b)
+    1.0 - k * k * k * k
+}
+
+/// The same scatter every time: a number from 0 to 1 for each `i` and `k`.
+@overflow(wrap)
+fn chance(i: u64, k: u64) -> f32 {
+    let z = (i.to_u32() * 747796405 + 2891336453) ^ (k.to_u32() * 2654435769 + 1013904223)
+    z = (z ^ (z >> 16)) * 73244475
+    z = (z ^ (z >> 16)) * 73244475
+    z = z ^ (z >> 16)
+    (z >> 8).to_f32() / 16777216.0
+}
+
+/// The same from -1 to 1.
+@inline
+fn swing(i: u64, k: u64) -> f32 { chance(i, k) * 2.0 - 1.0 }
+
+/// A screen colour as light.
+fn hex(c: u32) -> V { V { x: light((c >> 16).to_u8()), y: light(((c >> 8) & 255).to_u8()), z: light((c & 255).to_u8()) } }
+
+fn light(b: u8) -> f32 {
+    let c = b.to_f32() / 255.0
+    if c > 0.04045 { std.f32.pow((c + 0.055) / 1.055, 2.4) } else { c / 12.92 }
+}

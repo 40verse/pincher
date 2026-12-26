@@ -1,0 +1,361 @@
+namespace ad
+
+/// A grid of depths, nearest wins. `id` says which face won each cell.
+struct Grid {
+    w: u64,
+    h: u64,
+    z: Vec<f32>,
+    id: Vec<u32>,
+    heads: Vec<u32>,
+    at: Vec<f32>,
+    next: Vec<u32>,
+}
+
+const NONE: u32 = 4294967295
+
+fn Grid.new(w: u64, h: u64) -> Grid {
+    Grid { w, h, z: Vec.filled(w * h, 0.0), id: Vec.filled(w * h, NONE), heads: Vec.filled(h, NONE), at: [], next: [] }
+}
+
+fn Grid.clear(mut g: Grid, z: f32) {
+    wipe(mut g.z, z)
+    wipe_u32(mut g.id, NONE)
+}
+
+/// The first row or column whose middle is past `v`, kept within 0 to `n`.
+@inline
+fn past(v: f32, n: u64) -> u64 { std.f32.ceil(std.f32.max(0.0, std.f32.min(n.to_f32(), v - 0.5))).to_u64() }
+
+@inline
+fn Grid.span(mut g: Grid, y: u64, a: f32, b: f32, p: V, id: u32) {
+    let i = past(a, g.w)
+    let j = past(b, g.w)
+    if i >= j { return }
+    let z = p.x * (i.to_f32() + 0.5) + p.y * (y.to_f32() + 0.5) + p.z
+    let row = y * g.w
+    let c = row + i
+    let end = row + j
+    while c < end {
+        if z > g.z[c] {
+            g.z[c] = z
+            g.id[c] = id
+        }
+        z = z + p.x
+        c = c + 1
+    }
+}
+
+/// Fills a flat shape. `p` gives its depth: p.x across, p.y down, p.z at 0.
+/// Where rings overlap, every second one is a hole.
+fn Grid.fill(mut g: Grid, x: [f32], y: [f32], rings: [u64], p: V, id: u32) {
+    let lo: f32 = 1.0e30
+    let hi: f32 = -1.0e30
+    let left: f32 = 1.0e30
+    let right: f32 = -1.0e30
+    for i in 0..x.len() {
+        lo = std.f32.min(lo, y[i])
+        hi = std.f32.max(hi, y[i])
+        left = std.f32.min(left, x[i])
+        right = std.f32.max(right, x[i])
+    }
+    if right < 0.0 || left > g.w.to_f32() { return }
+    let r0 = past(lo, g.h)
+    let r1 = past(hi, g.h)
+    if r0 >= r1 { return }
+    for r in r0..r1 { g.heads[r] = NONE }
+    g.at.clear()
+    g.next.clear()
+    for q in 0..rings.len() - 1 {
+        let a = rings[q]
+        let b = rings[q + 1]
+        let j = b - 1
+        for i in a..b {
+            let x0 = x[j]
+            let y0 = y[j]
+            let x1 = x[i]
+            let y1 = y[i]
+            j = i
+            if y0 > y1 {
+                let tx = x0
+                let ty = y0
+                x0 = x1
+                y0 = y1
+                x1 = tx
+                y1 = ty
+            }
+            let c = past(y0, g.h)
+            let d = past(y1, g.h)
+            if c >= d { continue }
+            let k = (x1 - x0) / (y1 - y0)
+            let xx = x0 + (c.to_f32() + 0.5 - y0) * k
+            for r in c..d {
+                // Keep each row's crossings in order from left to right.
+                let me = g.at.len().to_u32()
+                g.at.push(xx)
+                let was = NONE
+                let to = g.heads[r]
+                while to != NONE && g.at[to.to_u64()] < xx {
+                    was = to
+                    to = g.next[to.to_u64()]
+                }
+                g.next.push(to)
+                if was == NONE { g.heads[r] = me } else { g.next[was.to_u64()] = me }
+                xx = xx + k
+            }
+        }
+    }
+    for r in r0..r1 {
+        let c = g.heads[r]
+        while c != NONE {
+            let d = g.next[c.to_u64()]
+            if d == NONE { break }
+            g.span(r, g.at[c.to_u64()], g.at[d.to_u64()], p, id)
+            c = g.next[d.to_u64()]
+        }
+    }
+}
+
+/// Fills a shape with four sides and no dents.
+fn Grid.quad(mut g: Grid, a: V, b: V, c: V, d: V, p: V, id: u32) {
+    let lo = std.f32.min(std.f32.min(a.y, b.y), std.f32.min(c.y, d.y))
+    let hi = std.f32.max(std.f32.max(a.y, b.y), std.f32.max(c.y, d.y))
+    if std.f32.max(std.f32.max(a.x, b.x), std.f32.max(c.x, d.x)) < 0.0 || std.f32.min(std.f32.min(a.x, b.x), std.f32.min(c.x, d.x)) > g.w.to_f32() { return }
+    for r in past(lo, g.h)..past(hi, g.h) {
+        let yy = r.to_f32() + 0.5
+        let m: [f32; 2] = [1.0e30, -1.0e30]
+        cross_row(a, b, yy, mut m)
+        cross_row(b, c, yy, mut m)
+        cross_row(c, d, yy, mut m)
+        cross_row(d, a, yy, mut m)
+        if m[0] < m[1] { g.span(r, m[0], m[1], p, id) }
+    }
+}
+
+@inline
+fn cross_row(a: V, b: V, y: f32, mut m: [f32; 2]) {
+    if (a.y > y) == (b.y > y) { return }
+    let x = a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x)
+    if x < m[0] { m[0] = x }
+    if x > m[1] { m[1] = x }
+}
+
+/// How a scene is looked at: from a point, or for shadows, from a direction.
+@derive(Copy)
+struct Lens {
+    flat: bool,
+    eye: V,
+    r: V,
+    u: V,
+    d: V,
+    f: f32,
+    cx: f32,
+    cy: f32,
+}
+
+/// The place on the grid, and the distance ahead of the lens.
+@inline
+fn Lens.see(l: Lens, p: V) -> V {
+    let q = p.sub(l.eye)
+    if l.flat { return v(l.cx + l.f * q.dot(l.r), l.cy - l.f * q.dot(l.u), 1.0) }
+    let z = q.dot(l.d)
+    let k = l.f / z
+    v(l.cx + k * q.dot(l.r), l.cy - k * q.dot(l.u), z)
+}
+
+@inline
+fn Lens.faces(l: Lens, n: V, p: V) -> bool { if l.flat { n.dot(l.d) > 0.002 } else { l.eye.sub(p).dot(n) > 1.0e-5 } }
+
+/// The depth of a plane as seen on the grid. Bigger is always nearer.
+@inline
+fn Lens.plane(l: Lens, n: V, p: V) -> V {
+    let a = n.dot(l.r)
+    let b = n.dot(l.u)
+    let c = n.dot(l.d)
+    let k = n.dot(p.sub(l.eye))
+    if l.flat {
+        let s = 1.0 / (l.f * c)
+        return v(0.0 - a * s, b * s, k / c + (a * l.cx - b * l.cy) * s)
+    }
+    v(a / (l.f * k), (0.0 - b) / (l.f * k), (c - (a * l.cx - b * l.cy) / l.f) / k)
+}
+
+const NEAR: f32 = 0.05
+
+/// What a surface is made of.
+@derive(Copy)
+struct Mat {
+    ink: V,
+    kind: u32,
+    rough: f32,
+    grit: f32,
+    glow: f32,
+    tex: u32,
+}
+
+const PLAIN: u32 = 0
+const WALL: u32 = 1
+const CARD: u32 = 2
+const PAPER: u32 = 3
+const GLOW: u32 = 4
+const DESK: u32 = 5
+
+/// One thing in the scene: a cut-out shape, or a block when `shape` is NONE.
+struct Prop {
+    shape: u32,
+    m: M,
+    /// How much a shape is scaled across and up.
+    kx: f32,
+    ky: f32,
+    /// Half width and height of a block.
+    hx: f32,
+    hy: f32,
+    /// How thick it is, from its back at 0 to its front.
+    th: f32,
+    bev: f32,
+    mat: Mat,
+    /// Whether it casts a shadow.
+    solid: bool,
+    /// Pinned to the screen: one unit is half the picture's height.
+    pin: bool,
+}
+
+/// One flat side of a prop.
+@derive(Copy)
+struct Face {
+    n: V,
+    prop: u32,
+}
+
+struct Scratch {
+    x: Vec<f32>,
+    y: Vec<f32>,
+    low: Vec<V>,
+    top: Vec<V>,
+    rim: Vec<V>,
+}
+
+/// Draws every prop into the grid. The camera wants to know which face it
+/// sees, so it gets the bevels and a list of faces. A shadow does not.
+fn draw(mut g: Grid, scene: Lens, screen: Lens, props: [Prop], lib: [Shape], mut faces: Vec<Face>, mut s: Scratch) {
+    let full = !scene.flat
+    for k in 0..props.len() {
+        let d = props[k]
+        if !full && !d.solid { continue }
+        let l = if d.pin { screen } else { scene }
+        if d.shape == NONE {
+            block(mut g, l, d, k.to_u32(), mut faces)
+            continue
+        }
+        let sh = lib[d.shape.to_u64()]
+        let n = sh.x.len()
+        s.low.clear()
+        s.top.clear()
+        s.rim.clear()
+        s.x.clear()
+        s.y.clear()
+        let near = false
+        let waist = d.th - d.bev
+        for i in 0..n {
+            let x = sh.x[i] * d.kx
+            let y = sh.y[i] * d.ky
+            let a = l.see(d.m.at(v(x, y, 0.0)))
+            let b = l.see(d.m.at(v(x, y, waist)))
+            let c = if full { l.see(d.m.at(v(x + sh.ix[i] * d.bev, y + sh.iy[i] * d.bev, d.th))) } else { b }
+            if a.z < NEAR || b.z < NEAR || c.z < NEAR { near = true }
+            s.low.push(a)
+            s.top.push(b)
+            s.rim.push(c)
+        }
+        if near { continue }
+        let front = d.m.at(v(0.0, 0.0, if full { d.th } else { waist }))
+        let up = l.faces(d.m.z, front)
+        let back = d.m.z.by(-1.0)
+        for i in 0..n {
+            let q = if up { s.rim[i] } else { s.low[i] }
+            s.x.push(q.x)
+            s.y.push(q.y)
+        }
+        let id = faces.len().to_u32()
+        if up {
+            faces.push(Face { n: d.m.z, prop: k.to_u32() })
+            g.fill(s.x, s.y, sh.from_, l.plane(d.m.z, front), id)
+        } else if l.faces(back, d.m.o) {
+            faces.push(Face { n: back, prop: k.to_u32() })
+            g.fill(s.x, s.y, sh.from_, l.plane(back, d.m.o), id)
+        }
+        for r in 0..sh.from_.len() - 1 {
+            let a = sh.from_[r]
+            let b = sh.from_[r + 1]
+            let j = b - 1
+            for i in a..b {
+                let e = v((sh.x[i] - sh.x[j]) * d.kx, (sh.y[i] - sh.y[j]) * d.ky, 0.0).unit()
+                // The outside is on the left.
+                let out = d.m.x.by(0.0 - e.y).add(d.m.y.by(e.x))
+                let at = d.m.at(v(sh.x[i] * d.kx, sh.y[i] * d.ky, waist))
+                if l.faces(out, at) {
+                    faces.push(Face { n: out, prop: k.to_u32() })
+                    g.quad(s.low[j], s.low[i], s.top[i], s.top[j], l.plane(out, at), faces.len().to_u32() - 1)
+                }
+                if full && d.bev > 0.0 {
+                    let lean = out.add(d.m.z).unit()
+                    if l.faces(lean, at) {
+                        faces.push(Face { n: lean, prop: k.to_u32() })
+                        g.quad(s.top[j], s.top[i], s.rim[i], s.rim[j], l.plane(lean, at), faces.len().to_u32() - 1)
+                    }
+                }
+                j = i
+            }
+        }
+    }
+}
+
+fn block(mut g: Grid, l: Lens, d: Prop, k: u32, mut faces: Vec<Face>) {
+    for side in 0..6 {
+        let s: f32 = if side & 1 == 0 { 1.0 } else { -1.0 }
+        // The side's normal, and the two ways along it.
+        let n = if side < 2 { d.m.z.by(s) } else if side < 4 { d.m.x.by(s) } else { d.m.y.by(s) }
+        let mid = d.m.at(v(0.0, 0.0, d.th * 0.5))
+        let half = d.th * 0.5
+        let c = if side < 2 { mid.add(n.by(half)) } else if side < 4 { mid.add(n.by(d.hx)) } else { mid.add(n.by(d.hy)) }
+        if !l.faces(n, c) { continue }
+        let a = if side < 2 { d.m.x.by(d.hx) } else if side < 4 { d.m.y.by(d.hy) } else { d.m.x.by(d.hx) }
+        let b = if side < 2 { d.m.y.by(d.hy) } else { d.m.z.by(half) }
+        let p: [V; 4] = [c.sub(a).sub(b), c.add(a).sub(b), c.add(a).add(b), c.sub(a).add(b)]
+        let id = faces.len().to_u32()
+        let plane = l.plane(n, c)
+        let q: [V; 4] = [l.see(p[0]), l.see(p[1]), l.see(p[2]), l.see(p[3])]
+        if q[0].z > NEAR && q[1].z > NEAR && q[2].z > NEAR && q[3].z > NEAR {
+            faces.push(Face { n, prop: k })
+            g.quad(q[0], q[1], q[2], q[3], plane, id)
+            continue
+        }
+        if q[0].z <= NEAR && q[1].z <= NEAR && q[2].z <= NEAR && q[3].z <= NEAR { continue }
+        // Part of it is behind the lens: cut that part off.
+        let x = Vec.new<f32>()
+        let y = Vec.new<f32>()
+        for i in 0..4 {
+            let j = (i + 1) & 3
+            let zi = p[i].sub(l.eye).dot(l.d)
+            let zj = p[j].sub(l.eye).dot(l.d)
+            if zi > NEAR {
+                x.push(q[i].x)
+                y.push(q[i].y)
+            }
+            if (zi > NEAR) != (zj > NEAR) {
+                let e = l.see(p[i].mix(p[j], (NEAR * 1.01 - zi) / (zj - zi)))
+                x.push(e.x)
+                y.push(e.y)
+            }
+        }
+        faces.push(Face { n, prop: k })
+        g.fill(x, y, [0, x.len()], plane, id)
+    }
+}
+
+fn wipe(mut a: [f32], to: f32) {
+    for x in mut a { x = to }
+}
+
+fn wipe_u32(mut a: [u32], to: u32) {
+    for x in mut a { x = to }
+}

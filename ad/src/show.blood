@@ -1,0 +1,615 @@
+namespace ad
+
+const BONE: u32 = 0xf2e6cf
+const RED: u32 = 0xc4102a
+const BLACK: u32 = 0x120c0c
+
+/// The real times of the race, in seconds: one trace of the `valley` picture.
+const OLD_TIME: f32 = 3.8186
+const NEW_TIME: f32 = 0.1227
+
+/// When each part starts. The cuts come a moment early, so things land on the beat.
+const CLAIM: f32 = 1.5
+const RACE: f32 = 4.0
+const NUMBER: f32 = 8.5
+const DEED: f32 = 10.5
+const SIGN: f32 = 12.0
+const NAME: f32 = 14.5
+const END: f32 = 18.0
+const EARLY: f32 = 0.05
+
+/// Everything the film is made from.
+struct Reel {
+    tall: Font,
+    slab: Font,
+    /// The claw as big pixels: 13 poses from open to shut, 72 by 72 each.
+    tiles: Vec<V>,
+    /// Where each traced picture's shapes sit in the library.
+    back: (u64, u64),
+    palm: (u64, u64),
+    finger: (u64, u64),
+    /// The colour of every shape in the library.
+    inks: Vec<V>,
+    sign: Vec<Dab>,
+    /// The film freezes here: for loops.
+    stop: f32,
+}
+
+fn ink(c: u32, rough: f32) -> Mat { Mat { ink: hex(c), kind: PLAIN, rough, grit: 0.0, glow: 1.0, tex: 0 } }
+
+fn rock(c: u32, kind: u32) -> Mat { Mat { ink: hex(c), kind, rough: 0.72, grit: 0.32, glow: 1.0, tex: 0 } }
+
+fn lamp(c: u32) -> Mat { Mat { ink: hex(c), kind: GLOW, rough: 1.0, grit: 0.0, glow: 1.0, tex: 0 } }
+
+fn slab(m: M, hx: f32, hy: f32, th: f32, mat: Mat) -> Prop {
+    Prop { shape: NONE, m, kx: 1.0, ky: 1.0, hx, hy, th, bev: 0.0, mat, solid: true, pin: false }
+}
+
+/// Sets a line of letters along `m.x`, starting at `m.o`.
+fn set_line(mut ps: Vec<Prop>, f: Font, s: str, kx: f32, ky: f32, m: M, like: Prop) {
+    let at: f32 = 0.0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c != ' ' {
+            let p = like
+            p.shape = f.of[c.to_u64()]
+            p.kx = kx
+            p.ky = ky
+            p.m = m
+            p.m.o = m.at(v(at, 0.0, 0.0))
+            ps.push(p)
+        }
+        at = at + step(f, c) * kx
+    }
+}
+
+/// A line pinned to the screen. `x` is its middle, or its start if `left`.
+fn note(mut ps: Vec<Prop>, f: Font, s: str, x: f32, y: f32, tall: f32, left: bool, c: u32) {
+    let k = tall / f.tall
+    let from_ = if left { x } else { x - f.width(s) * k * 0.5 }
+    set_line(mut ps, f, s, k, k, put(v(from_, y, -0.099)), Prop { solid: false, pin: true, ..slab(put(ZERO), 0.0, 0.0, 0.0, lamp(c)) })
+}
+
+/// A strip of tape on the screen with words on it.
+fn tape(mut ps: Vec<Prop>, f: Font, s: str, x: f32, y: f32, tall: f32, a: f32, under: u32, over: u32) {
+    let k = tall / f.tall
+    let w = f.width(s) * k
+    let m = turned(v(x, y, -0.1), 0.0, 0.0, a)
+    ps.push(Prop { solid: false, pin: true, ..slab(m, w * 0.5 + tall * 0.42, tall * 0.80, 0.0, lamp(under)) })
+    m.o = m.at(v(w * -0.5, tall * -0.5, 0.001))
+    set_line(mut ps, f, s, k, k, m, Prop { solid: false, pin: true, ..slab(put(ZERO), 0.0, 0.0, 0.0, lamp(over)) })
+}
+
+fn new_stage() -> Stage {
+    Stage {
+        props: [],
+        eye: v(0.0, 0.0, 2.0),
+        look: ZERO,
+        tilt: 0.0,
+        open: 0.5,
+        focus: 2.0,
+        iris: 0.004,
+        sun: v(-0.75, 0.75, 0.8),
+        size: 0.10,
+        key: v(4.4, 4.1, 3.8),
+        pool: ZERO,
+        reach: 3.0,
+        high: v(0.36, 0.33, 0.33),
+        low: v(0.16, 0.06, 0.06),
+        panels: [
+            panel(v(-0.55, 0.75, 0.6), 0.55, 0.32, v(5.0, 4.8, 4.5)),
+            panel(v(0.95, 0.05, 0.45), 0.10, 0.9, v(4.2, 3.6, 3.3)),
+            panel(v(0.1, -0.9, 0.5), 0.9, 0.12, v(1.6, 0.35, 0.3)),
+        ],
+        mid: ZERO,
+        wide: 1.5,
+        back: ZERO,
+        bloom: 0.07,
+        gain: 0.80,
+        flash: ZERO,
+        pen: 0.0,
+    }
+}
+
+fn panel(d: V, w: f32, h: f32, ink: V) -> Panel {
+    let n = d.unit()
+    let (r, u) = sides(n)
+    Panel { d: n, r, u, w, h, ink }
+}
+
+/// A blow that shakes the camera at `at` and dies away.
+fn jolt(t: f32, at: f32, much: f32) -> V {
+    let u = t - at
+    if u < 0.0 || u > 0.9 { return ZERO }
+    let k = much * std.f32.exp(u * -9.0)
+    v(k * std.f32.sin(u * 71.0 + 0.6), k * std.f32.sin(u * 89.0 + 1.9), k * 0.6 * std.f32.sin(u * 57.0))
+}
+
+/// The scene at `t`. Numbers on screen keep to `tick`, so they never blur.
+fn Reel.stage(s: Reel, when: f32, tick: f32, wide: bool) -> Stage {
+    let st = new_stage()
+    let t = std.f32.min(when, s.stop)
+    if t < CLAIM - EARLY { s.claw(t, wide, mut st) }
+    else if t < RACE - EARLY { s.claim(t, wide, mut st) }
+    else if t < NUMBER - EARLY { s.race(t, tick, wide, mut st) }
+    else if t < DEED - EARLY { s.number(t, wide, mut st) }
+    else if t < NAME - EARLY { s.deed(t, wide, mut st) }
+    else { s.name(t, wide, mut st) }
+    st
+}
+
+// Pixels become shapes.
+
+fn Reel.claw(s: Reel, t: f32, wide: bool, mut st: Stage) {
+    // Shut on the beat, open again, and snap into the next part.
+    let shut = 0.5
+    let angle = 34.0 + 5.0 * smooth(t, 0.05, 0.36) - 39.0 * ramp(t, 0.40, shut) * ramp(t, 0.40, shut)
+    if t > shut { angle = 38.0 * smooth(t, 0.62, 1.12) - 38.0 * ramp(t, 1.36, 1.45) }
+    let push = smooth(t, 0.0, 1.5) * 0.16 + ramp(t, 1.30, 1.45) * ramp(t, 1.30, 1.45) * 0.75
+    st.open = if wide { 0.36 } else { 0.5 }
+    let far = if wide { 0.5625 / 0.36 } else { 2.0 }
+    let mid = if wide { 0.09 } else { 0.05 }
+    st.look = v(0.02, mid + push * 0.12, 0.0)
+    st.eye = v(0.20 - 0.34 * smooth(t, 0.0, 1.5), mid - 0.10 + push * 0.25, (far - 0.06) * (1.0 - push * 0.62)).add(jolt(t, shut, 0.045))
+    st.focus = st.look.sub(st.eye).dot(st.look.sub(st.eye).unit())
+    st.iris = 0.010
+    st.wide = 1.35
+    st.sun = v(-0.7, 0.75, 1.0)
+    st.flash = v(0.5, 0.10, 0.07).by(std.f32.exp(std.f32.max(0.0, t - shut) * -16.0) * (if t >= shut { 1.0 } else { 0.0 }))
+
+    // The traced art, cut out in layers: the lighter the shape, the higher it stands.
+    s.cut(mut st, s.back, put(v(0.0, 0.0, -0.09)), 0.02, 0.04)
+    s.cut(mut st, s.finger, turned(v(0.18, 0.0088, -0.01), 0.0, 0.0, angle * -0.0174533), 0.03, 0.06)
+    s.cut(mut st, s.palm, put(v(0.0, 0.0, 0.02)), 0.03, 0.06)
+
+    if t > 1.35 { return }
+    // The same picture as blocks, one per pixel, until the claw shuts.
+    let n: u64 = 72
+    let size: f32 = 2.0 / 72.0
+    let pose = std.f32.max(0.0, std.f32.min(12.0, (1.0 - std.f32.min(angle, 34.0) / 34.0) * 12.0 + 0.5)).to_u64()
+    if t > shut { pose = 12 }
+    let hx: f32 = if wide { 1.1 } else { 0.66 }
+    let hy: f32 = if wide { 0.75 } else { 1.05 }
+    for j in 0..n { for i in 0..n {
+        let x = (i.to_f32() + 0.5) * size - 1.0
+        let y = 1.0 - (j.to_f32() + 0.5) * size
+        if std.f32.abs(x) > hx || std.f32.abs(y - 0.05) > hy { continue }
+        let k = j * n + i
+        let c = s.tiles[pose * n * n + k]
+        let up = 0.20 + 0.08 * std.f32.sqrt(c.x * 0.4 + c.y * 0.5 + c.z * 0.1)
+        let m = put(v(x, y, -0.09))
+        let dx = x - 0.05
+        let dy = y - 0.34
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        let u = t - shut - d * 0.11
+        if u > 0.0 {
+            let go = 0.7 + 1.5 * chance(k, 1)
+            let out = v(dx, dy, 0.0).by(go * 1.5 / (d + 0.12))
+            let away = v(out.x + swing(k, 2) * 0.5, out.y + swing(k, 3) * 0.5, 1.6 + 3.6 * chance(k, 4))
+            m = turned(m.o.add(away.by(u)).add(v(0.0, -1.6 * u * u, 0.30 * ramp(u, 0.0, 0.05))), swing(k, 5) * 9.0 * u, swing(k, 6) * 9.0 * u, swing(k, 7) * 6.0 * u)
+            up = 0.028
+            if m.o.z > st.eye.z + 0.1 { continue }
+        }
+        let half = size * 0.482
+        st.props.push(slab(m, half, half, up, Mat { ink: c, ..ink(BLACK, 0.34) }))
+    } }
+}
+
+/// Stands a traced picture up in layers.
+fn Reel.cut(s: Reel, mut st: Stage, at: (u64, u64), m: M, low: f32, rise: f32) {
+    for i in at.0..at.1 {
+        let c = s.inks[i]
+        let up = std.f32.sqrt(c.x * 0.3 + c.y * 0.6 + c.z * 0.1)
+        st.props.push(Prop { shape: i.to_u32(), bev: 0.0016, ..slab(m, 0.0, 0.0, low + rise * up, Mat { ink: c, ..ink(BLACK, 0.30) }) })
+    }
+}
+
+// The claim, one blow to the beat.
+
+struct Row {
+    s: str,
+    /// Which face: the tall one, or the one with square feet.
+    tall: bool,
+    c: u32,
+}
+
+/// Stacks lines of letters to fill a block, every line as wide as the block.
+fn Reel.stack(s: Reel, mut ps: Vec<Prop>, rows: [Row], w: f32, h: f32, most: f32, m: M, th: f32, mat: Mat) {
+    let gap = h * 0.045
+    let sum: f32 = 0.0
+    for r in rows {
+        let f = if r.tall { s.tall } else { s.slab }
+        sum = sum + f.tall * w / f.width(r.s)
+    }
+    let room = h - gap * (rows.len() - 1).to_f32()
+    let ky = std.f32.min(most, room / sum)
+    let kx = std.f32.min(1.0, room / sum)
+    let y = (sum * ky + gap * (rows.len() - 1).to_f32()) * 0.5
+    for r in rows {
+        let f = if r.tall { s.tall } else { s.slab }
+        let k = w / f.width(r.s)
+        y = y - f.tall * k * ky
+        let at = m
+        at.o = m.at(v(w * kx * -0.5, y, 0.0))
+        let like = slab(at, 0.0, 0.0, th, Mat { ink: hex(r.c), ..mat })
+        like.bev = 0.006
+        set_line(mut ps, f, r.s, k * kx, k * ky, at, like)
+        y = y - gap
+    }
+}
+
+/// Splinters thrown up by a blow.
+fn chips(mut ps: Vec<Prop>, u: f32, seed: u64, w: f32, h: f32, c: u32) {
+    if u < 0.0 || u > 1.2 { return }
+    for i in 0..90 {
+        let k = seed * 1000 + i
+        let x = swing(k, 11) * w
+        let y = swing(k, 12) * h
+        let go = v(x * 1.2 + swing(k, 13) * 0.8, y * 1.0 + swing(k, 14) * 0.8 + 0.5, 0.5 + 2.2 * chance(k, 15))
+        let slow = (1.0 - std.f32.exp(u * -2.6)) / 2.6
+        let p = v(x, y, 0.08).add(go.by(slow * 1.6)).add(v(0.0, -1.4 * u * u, 0.0))
+        let size = 0.004 + 0.012 * chance(k, 16) * chance(k, 17)
+        ps.push(slab(turned(p, swing(k, 18) * 14.0 * u, swing(k, 19) * 14.0 * u, swing(k, 20) * 9.0 * u), size, size * 0.6, size * 0.7, ink(c, 0.5)))
+    }
+}
+
+fn Reel.claim(s: Reel, t: f32, wide: bool, mut st: Stage) {
+    let n = std.num.min(3, ((t - CLAIM + EARLY) * 2.0).to_u64())
+    let hit = CLAIM + n.to_f32() * 0.5
+    let u = t - hit
+    let vw: f32 = if wide { 1.0 } else { 0.5625 }
+    let vh: f32 = if wide { 0.5625 } else { 1.0 }
+    let over = if n == 0 { BONE } else if n == 1 { BONE } else if n == 2 { RED } else { BLACK }
+    let under = if n == 0 { BLACK } else if n == 1 { RED } else if n == 2 { BLACK } else { BONE }
+    let bar = if n == 0 { RED } else if n == 1 { BLACK } else if n == 2 { BONE } else { RED }
+    let side: f32 = if n & 1 == 0 { 1.0 } else { -1.0 }
+
+    st.open = if wide { 0.32 } else { 0.5 }
+    let far = vh / st.open
+    let ease = settle(u, 0.0, 1.1)
+    st.eye = v(side * (0.40 - 0.26 * ease) * far * 0.5, -0.17 * far * 0.5, far * (1.10 - 0.10 * ease)).add(jolt(t, hit, 0.030))
+    st.look = v(side * 0.03, 0.0, 0.04)
+    st.tilt = side * 0.035 * (1.0 - ease * 0.6) + jolt(t, hit, 0.02).x
+    st.focus = st.eye.sub(st.look).dot(st.eye.sub(st.look).unit())
+    st.iris = 0.012
+    st.sun = v(side * -1.0, 0.75, 0.62)
+    st.wide = if wide { 1.6 } else { 1.4 }
+    st.flash = v(0.16, 0.12, 0.10).by(if u >= 0.0 { std.f32.exp(u * -22.0) } else { 0.0 })
+
+    st.props.push(slab(put(v(0.0, 0.0, -0.1)), 4.0, 4.0, 0.1, rock(under, WALL)))
+    let slide = settle(u, -0.05, 0.35)
+    let a = side * (if n == 1 { 0.62 } else { 0.42 })
+    let long = turned(v(side * (1.0 - slide) * 1.5, 0.0, 0.0), 0.0, 0.0, a)
+    st.props.push(slab(long, 2.6, vh * (if n == 3 { 0.10 } else { 0.21 }), 0.02, rock(bar, WALL)))
+
+    let fall = std.f32.max(0.0, 0.0 - u) / EARLY
+    let lean: f32 = if wide { 0.0 } else if n == 0 { 0.20 } else if n == 2 { -0.07 } else { 0.0 }
+    let m = turned(v(0.0, 0.0, 0.02 + fall * far * 0.5), 0.0, 0.0, lean)
+    let w = vw * (if wide { 1.72 } else if n == 0 { 1.60 } else { 1.68 })
+    let h = vh * (if wide { 1.5 } else { 1.66 })
+    let mat = Mat { rough: 0.42, grit: 0.10, ..ink(over, 0.4) }
+    let rows = Vec.new<Row>()
+    if n == 0 {
+        rows.push(Row { s: "I BUILT", tall: true, c: over })
+    } else if n == 1 {
+        if wide { rows.push(Row { s: "A WORLD-CLASS", tall: true, c: over }) } else {
+            rows.push(Row { s: "A WORLD-", tall: true, c: over })
+            rows.push(Row { s: "CLASS", tall: true, c: over })
+        }
+    } else if n == 2 {
+        if wide { rows.push(Row { s: "VECTORIZER", tall: true, c: over }) } else {
+            rows.push(Row { s: "VECTOR", tall: true, c: over })
+            rows.push(Row { s: "IZER", tall: false, c: over })
+        }
+    } else {
+        rows.push(Row { s: "INTO", tall: false, c: over })
+        rows.push(Row { s: "CRABHIVE.", tall: true, c: RED })
+    }
+    if n == 3 && wide {
+        // One line in two colours.
+        let k = w / s.tall.width("INTO CRABHIVE.")
+        let like = slab(m, 0.0, 0.0, 0.10, mat)
+        like.bev = 0.006
+        let start = m
+        start.o = m.at(v(w * -0.5, s.tall.tall * k * -0.7, 0.0))
+        set_line(mut st.props, s.tall, "INTO", k, k * 1.4, start, like)
+        start.o = start.at(v((s.tall.width("INTO") + GAP + SPACE) * k, 0.0, 0.0))
+        like.mat.ink = hex(RED)
+        set_line(mut st.props, s.tall, "CRABHIVE.", k, k * 1.4, start, like)
+    } else { s.stack(mut st.props, rows, w, h, 1.4, m, if wide { 0.10 } else { 0.115 }, mat) }
+    chips(mut st.props, u, n + 1, vw, vh * 0.7, over)
+}
+
+// The race, at the speed it really ran.
+
+fn Reel.race(s: Reel, t: f32, tick: f32, wide: bool, mut st: Stage) {
+    let now = std.f32.max(0.0, t - RACE)
+    let hw: f32 = if wide { 0.445 } else { 0.475 }
+    let hh = hw / 1600.0 * 1067.0
+    let a = if wide { v(-0.49, -0.055, 0.0) } else { v(0.0, 0.475, 0.0) }
+    let b = if wide { v(0.49, -0.055, 0.0) } else { v(0.0, -0.475, 0.0) }
+    st.open = if wide { 0.32 } else { 0.5 }
+    let far = (if wide { 0.5625 } else { 1.0 }) / st.open
+    let drift = smooth(t, RACE - 0.1, NUMBER)
+    let bump = ZERO
+    for i in 1..32 { bump = bump.add(jolt(t, RACE + NEW_TIME * i.to_f32(), 0.0045)) }
+    bump = bump.add(jolt(t, RACE + OLD_TIME, 0.02))
+    st.eye = v(0.20 - 0.34 * drift, -0.24, far * (1.03 - 0.04 * drift)).add(bump)
+    st.look = v(0.0, 0.0, 0.03)
+    st.focus = far
+    st.iris = 0.008
+    st.sun = v(-0.7, 1.0, 1.1)
+    st.wide = 1.3
+    st.key = v(3.0, 2.8, 2.7)
+    st.props.push(slab(put(v(0.0, 0.0, -0.1)), 4.0, 4.0, 0.1, rock(0x2a1416, WALL)))
+
+    // Two frames for the same picture.
+    for q in 0..2 {
+        let c = if q == 0 { a } else { b }
+        let edge = ink(if q == 0 { 0x8d8374 } else { RED }, 0.4)
+        let g: f32 = 0.014
+        let th: f32 = 0.03
+        st.props.push(slab(put(c), hw, hh, 0.004, ink(0x0c0808, 0.5)))
+        st.props.push(slab(put(v(c.x, c.y + hh + g, 0.0)), hw + g * 2.0, g, th, edge))
+        st.props.push(slab(put(v(c.x, c.y - hh - g, 0.0)), hw + g * 2.0, g, th, edge))
+        st.props.push(slab(put(v(c.x - hw - g, c.y, 0.0)), g, hh, th, edge))
+        st.props.push(slab(put(v(c.x + hw + g, c.y, 0.0)), g, hh, th, edge))
+    }
+
+    // The first tracer's one drawing turns over the moment it is done.
+    let flip = 1.0 - ramp(now, OLD_TIME - 0.13, OLD_TIME)
+    let card = Mat { ink: v(1.0, 1.0, 1.0), kind: CARD, rough: 0.5, grit: 0.0, glow: 1.0, tex: 1 }
+    if flip < 1.0 {
+        let m = turned(v(a.x, a.y, 0.012 + 0.32 * std.f32.sin(flip * 3.14159)), 0.0 - flip * 3.14159, 0.0, 0.0)
+        st.props.push(slab(m, hw - 0.004, hh - 0.004, 0.006, card))
+    }
+
+    // Pincher's pile up, one for each time it finished.
+    let done: u64 = 0
+    for i in 1..32 {
+        let at = NEW_TIME * i.to_f32()
+        if tick - RACE >= at - 0.0005 { done = i }
+        let fly = 1.0 - ramp(now, at - 0.075, at)
+        if fly >= 1.0 || at > OLD_TIME { continue }
+        let loose = if i == 1 { 0.35 } else { 1.0 }
+        let rest = v(b.x + swing(i, 21) * 0.020 * loose, b.y + swing(i, 22) * 0.022 * loose, 0.006 + i.to_f32() * 0.0042)
+        let from_ = v((if i & 1 == 0 { 0.75 } else { -0.75 }) + swing(i, 23) * 0.2, -0.35 + swing(i, 24) * 0.2, 0.75)
+        let m = turned(rest.add(from_.by(fly)), fly * -0.9, swing(i, 25) * fly * 0.9, swing(i, 26) * 0.055 * loose + swing(i, 27) * fly)
+        st.props.push(slab(m, hw - 0.004, hh - 0.004, 0.0036, card))
+    }
+
+    // What is racing, and the clock.
+    let like = slab(put(ZERO), 0.0, 0.0, 0.03, ink(BONE, 0.4))
+    like.bev = 0.0015
+    let hot = Prop { mat: ink(0xe0203a, 0.35), ..like }
+    let up: f32 = if wide { 0.075 } else { 0.055 }
+    let ya = a.y + hh + up
+    let yb = b.y + hh + up
+    let small: f32 = if wide { 0.040 } else { 0.056 }
+    let big: f32 = if wide { 0.090 } else { 0.115 }
+    let left = 0.0 - hw - 0.028
+    let f = s.slab
+    say(mut st.props, f, "THE TRACER", a.x + left, ya + small * 1.28, small, false, like)
+    say(mut st.props, f, "INSIDE CRABHIVE", a.x + left, ya, small, false, like)
+    say(mut st.props, f, "PINCHER", b.x + left, yb, big, false, hot)
+    let shown = std.f32.max(0.0, tick - RACE)
+    let c = (std.f32.min(shown, OLD_TIME) * 100.0 + 0.5).to_u64()
+    let clock = "${c / 100}.${c / 10 % 10}${c % 10} S"
+    if now < OLD_TIME - 0.13 {
+        // The clock fills the empty frame until there is a picture to put in it.
+        let high = hh * 0.80
+        let k = high / f.tall
+        let digits = "${c / 100}.${c / 10 % 10}${c % 10}"
+        set_line(mut st.props, f, digits, k, k, put(v(a.x - f.width("0.00") * k * 0.5, a.y - high * 0.5, 0.0)), Prop { mat: ink(0xa89c88, 0.4), ..like })
+    } else {
+        say(mut st.props, f, clock, a.x - left, ya, big, true, like)
+    }
+    say(mut st.props, f, "$done DONE", b.x - left, yb, big, true, hot)
+}
+
+fn say(mut ps: Vec<Prop>, f: Font, text: str, x: f32, y: f32, high: f32, right: bool, p: Prop) {
+    let k = high / f.tall
+    let x0 = if right { x - f.width(text) * k } else { x }
+    set_line(mut ps, f, text, k, k, put(v(x0, y, 0.0)), p)
+}
+
+// What that comes to.
+
+fn Reel.number(s: Reel, t: f32, wide: bool, mut st: Stage) {
+    let u = t - NUMBER
+    let vw: f32 = if wide { 1.0 } else { 0.5625 }
+    let vh: f32 = if wide { 0.5625 } else { 1.0 }
+    st.open = if wide { 0.32 } else { 0.5 }
+    let far = vh / st.open
+    let ease = settle(u, 0.0, 2.2)
+    st.eye = v((0.50 - 0.42 * ease) * far * 0.5, -0.22 * far * 0.5, far * (1.12 - 0.12 * ease)).add(jolt(t, NUMBER, 0.05)).add(jolt(t, NUMBER + 0.5, 0.03))
+    st.look = v(0.02, if wide { -0.03 } else { -0.06 }, 0.05)
+    st.focus = far
+    st.iris = 0.012
+    st.sun = v(-1.0, 0.8, 0.65)
+    st.flash = v(0.45, 0.30, 0.24).by(if u >= 0.0 { std.f32.exp(u * -14.0) } else { 0.0 })
+    st.props.push(slab(put(v(0.0, 0.0, -0.1)), 4.0, 4.0, 0.1, rock(RED, WALL)))
+    st.props.push(slab(turned(v(0.0, 0.05, 0.0), 0.0, 0.0, 0.42), 2.6, vh * 0.30, 0.02, rock(BLACK, WALL)))
+    let z1 = 0.02 + std.f32.max(0.0, 0.0 - u) / EARLY * far * 0.5
+    let z2 = 0.02 + std.f32.max(0.0, 0.5 - u) / EARLY * far * 0.5
+    let mat = Mat { rough: 0.40, grit: 0.08, ..ink(BONE, 0.4) }
+    let u2 = u - 0.5
+    if wide {
+        s.stack(mut st.props, [Row { s: "31*", tall: true, c: BONE }], 0.54, 0.80, 1.0, put(v(-0.57, 0.055, z1)), 0.17, mat)
+        if u2 > 0.0 - EARLY { s.stack(mut st.props, [Row { s: "FASTER", tall: true, c: BONE }], 0.94, 0.80, 1.17, put(v(0.355, 0.055, z2)), 0.17, mat) }
+    } else {
+        s.stack(mut st.props, [Row { s: "31*", tall: true, c: BONE }], 0.93, 1.16, 1.0, put(v(0.0, 0.30, z1)), 0.17, mat)
+        if u2 > 0.0 - EARLY { s.stack(mut st.props, [Row { s: "FASTER", tall: false, c: BONE }], 0.90, 0.6, 1.2, put(v(0.0, -0.47, z2)), 0.17, mat) }
+    }
+    chips(mut st.props, u, 7, vw, vh * 0.7, BONE)
+    chips(mut st.props, u2, 8, vw, vh * 0.3, BONE)
+    if u > 0.25 {
+        let f = s.slab
+        if wide {
+            tape(mut st.props, f, "THAN THE TRACER INSIDE CRABHIVE", 0.0, -0.70, 0.062, 0.0, BLACK, BONE)
+            tape(mut st.props, f, "SAME PICTURE, 1600*1067. 12 THREADS. 6* ON ONE THREAD. RYZEN 9 5950X.", 0.0, -0.845, 0.040, 0.0, BLACK, BONE)
+        } else {
+            tape(mut st.props, f, "THAN THE TRACER INSIDE CRABHIVE", 0.0, -0.700, 0.042, 0.0, BLACK, BONE)
+            tape(mut st.props, f, "SAME PICTURE, 1600*1067. 12 THREADS.", 0.0, -0.785, 0.031, 0.0, BLACK, BONE)
+            tape(mut st.props, f, "6* ON ONE THREAD. RYZEN 9 5950X.", 0.0, -0.840, 0.031, 0.0, BLACK, BONE)
+        }
+    }
+}
+
+// The deed: a license, and a signature.
+
+fn Reel.deed(s: Reel, t: f32, wide: bool, mut st: Stage) {
+    st.open = if wide { 0.36 } else { 0.5 }
+    st.props.push(slab(put(v(0.0, 0.0, -0.1)), 7.0, 7.0, 0.1, rock(0x160d0d, DESK)))
+    st.props.push(slab(put(ZERO), 1.1, 1.425, 0.005, Mat { ink: v(1.0, 1.0, 1.0), kind: PAPER, rough: 0.62, grit: 0.05, glow: 1.0, tex: 0 }))
+    st.wide = 2.0
+    st.high = v(0.12, 0.10, 0.10)
+    st.low = v(0.07, 0.03, 0.03)
+    st.key = v(2.7, 2.35, 2.0)
+    st.size = 0.06
+    st.sun = v(-0.55, 1.0, 0.62)
+    st.panels = [
+        panel(v(-0.15, 0.85, 0.55), 0.7, 0.16, v(9.0, 8.4, 7.8)),
+        panel(v(0.8, 0.25, 0.5), 0.10, 0.6, v(5.0, 4.4, 4.0)),
+    ]
+    // Down the page, to the line, along with the pen, then up to see it whole.
+    let go = smooth(t, DEED + 0.15, SIGN - 0.05)
+    let along = smooth(t, SIGN, SIGN + 1.55)
+    let rise = smooth(t, SIGN + 1.15, SIGN + 2.15)
+    let look0 = if wide { v(-0.32, 0.95, 0.0) } else { v(-0.17, 0.92, 0.0) }
+    let look1 = v(-0.62, -0.72, 0.0)
+    let look2 = v(0.30, -0.76, 0.0)
+    let look3 = if wide { v(0.0, -0.66, 0.0) } else { v(0.0, -0.20, 0.0) }
+    st.look = look0.mix(look1, go).mix(look2, along).mix(look3, rise)
+    let eye0 = if wide { v(-0.10, -0.85, 0.85) } else { v(0.10, -1.35, 2.15) }
+    let eye1 = if wide { v(0.10, -0.62, 0.62) } else { v(0.12, -0.72, 0.98) }
+    let eye3 = if wide { v(0.0, -0.95, 1.55) } else { v(0.0, -1.10, 2.95) }
+    let hop = v(0.0, 0.0, 0.30 * std.f32.sin(go * 3.14159))
+    st.eye = st.look.add(eye0.mix(eye1, go).mix(eye3, rise)).add(hop).add(jolt(t, SIGN + 2.0, 0.012))
+    st.tilt = -0.28 * (1.0 - go) - 0.10 * go * (1.0 - rise)
+    st.focus = std.f32.sqrt(st.eye.sub(st.look).dot(st.eye.sub(st.look)))
+    st.iris = 0.013 * (1.0 - rise * 0.6)
+    st.pool = st.look
+    st.reach = 1.35 + rise * 0.9
+    st.bloom = 0.06
+    st.gain = 0.80 * smooth(t, DEED - 0.05, DEED + 0.2)
+    if t > SIGN - 0.2 { st.pen = t - SIGN }
+
+    // The last drop, on its way down.
+    let f = t - SIGN - 2.0
+    if f > -0.16 && f < 0.0 {
+        let o = s.sign[s.sign.len() - 1]
+        let z = (0.0 - f) * 9.0
+        st.props.push(Prop { shape: s.slab.of[46], kx: 0.00020, ky: 0.00034, ..slab(put(v((o.x - 1100.0) / 1000.0 + 0.09, (1425.0 - o.y) / 1000.0, z)), 0.0, 0.0, 0.03, ink(0xb00d22, 0.12)) })
+    }
+    let k = s.slab
+    let y: f32 = if wide { 0.70 } else { 0.66 }
+    let h: f32 = if wide { 0.135 } else { 0.088 }
+    let x: f32 = if wide { 0.0 } else { 0.0 }
+    let words: [str; 3] = ["AND NOW", "I'M SIGNING IT", "IN BLOOD."]
+    for i in 0..3 {
+        if t < SIGN + i.to_f32() * 0.5 { continue }
+        let red = i == 2
+        let gone = ramp(t, SIGN + 1.72 + i.to_f32() * 0.04, SIGN + 1.86 + i.to_f32() * 0.04)
+        if gone >= 1.0 { continue }
+        let yy = y - i.to_f32() * h * 1.72
+        if wide { yy = y }
+        let xx = if wide { if i == 0 { -1.12 } else if i == 1 { -0.13 } else { 1.02 } } else { x + (if i == 0 { -0.23 } else if i == 1 { 0.03 } else { 0.17 }) }
+        tape(mut st.props, k, words[i], xx - gone * gone * 2.6, yy, h * (if red { 1.12 } else { 1.0 }), 0.035, if red { RED } else { BLACK }, BONE)
+    }
+}
+
+// The name.
+
+fn Reel.name(s: Reel, t: f32, wide: bool, mut st: Stage) {
+    let u = t - NAME
+    let vh: f32 = if wide { 0.5625 } else { 1.0 }
+    let vw: f32 = if wide { 1.0 } else { 0.5625 }
+    st.open = if wide { 0.32 } else { 0.5 }
+    let far = vh / st.open
+    let ease = settle(u, 0.0, 3.4)
+    let snap = NAME + 0.5
+    st.eye = v((0.0 - 0.42 + 0.36 * ease) * far * 0.5, -0.16 * far * 0.5, far * (1.10 - 0.10 * ease)).add(jolt(t, NAME, 0.045)).add(jolt(t, snap, 0.03))
+    st.look = v(0.0, 0.0, 0.04)
+    st.focus = far
+    st.iris = 0.008
+    st.sun = v(0.62, 0.50, 1.0)
+    st.high = v(0.42, 0.36, 0.36)
+    st.flash = v(0.40, 0.08, 0.06).by(if u >= 0.0 { std.f32.exp(u * -14.0) } else { 0.0 })
+    st.props.push(slab(put(v(0.0, 0.0, -0.1)), 4.0, 4.0, 0.1, rock(0x1d1011, WALL)))
+
+    // PINCHER, with a claw for a C.
+    let f = s.tall
+    let w = vw * 1.72
+    let k = w / (f.width("PIN") + f.width("HER") + 2.0 * GAP + 520.0)
+    let ky = k * (if wide { 0.53 } else { 1.18 })
+    let y: f32 = if wide { -0.125 } else { 0.07 }
+    let z = 0.02 + std.f32.max(0.0, 0.0 - u) / EARLY * far * 0.5
+    let like = slab(put(ZERO), 0.0, 0.0, 0.17, Mat { rough: 0.16, ..ink(0xc20d26, 0.16) })
+    like.bev = 0.010
+    set_line(mut st.props, f, "PIN", k, ky, put(v(w * -0.5, y, z)), like)
+    let cx = w * -0.5 + (f.width("PIN") + GAP) * k
+    // It rests ajar, so it reads as a C.
+    let rest: f32 = if wide { 0.14 } else { 0.115 }
+    let open = 0.20 * smooth(u, 0.0, 0.34) * (1.0 - ramp(t, snap - 0.07, snap)) + rest * smooth(t, snap + 0.35, snap + 0.95) * (1.0 - ramp(t, snap + 1.42, snap + 1.5)) + rest * smooth(t, snap + 1.62, snap + 2.1)
+    let mid = f.tall * ky * 0.5
+    for q in 0..2 {
+        let up = q == 0
+        let a = if up { open } else { 0.0 - open }
+        let m = turned(v(cx, y + mid, z), 0.0, 0.0, a)
+        m.o = m.at(v(0.0, 0.0 - mid, 0.0))
+        let p = like
+        let c: u64 = if up { 60 } else { 62 }
+        p.shape = f.of[c]
+        p.kx = k
+        p.ky = ky
+        p.m = m
+        p.th = 0.185
+        st.props.push(p)
+    }
+    // The pin the two halves turn on.
+    let pin = like
+    pin.shape = s.slab.of[46]
+    pin.kx = k * 1.5
+    pin.ky = k * 1.5
+    pin.th = 0.215
+    pin.m = put(v(cx + k * (75.0 - 112.0), y + mid - k * 112.0, z))
+    pin.mat = Mat { rough: 0.22, ..ink(BONE, 0.2) }
+    st.props.push(pin)
+    // A light that slides across the wet letters.
+    st.panels[0] = panel(v(-1.5 + 0.95 * u, 0.55, 0.9), 0.16, 1.4, v(8.0, 7.4, 7.0))
+    set_line(mut st.props, f, "HER", k, ky, put(v(cx + (520.0 + GAP) * k, y, z)), like)
+    chips(mut st.props, u, 12, vw, vh * 0.4, RED)
+
+    // What it is, and where.
+    let g = s.slab
+    if wide {
+        line_in(mut st.props, g, t, "CRABHIVE PRESENTS", 0.440, 0.60, NAME, BONE)
+        line_in(mut st.props, g, t, "WRITTEN IN BLOOD. FREE. OPEN SOURCE.", -0.290, w, snap, BONE)
+        line_in(mut st.props, g, t, "GITHUB.COM/40VERSE/PINCHER", -0.405, 1.02, snap + 0.5, 0xe0283e)
+    } else {
+        line_in(mut st.props, g, t, "CRABHIVE PRESENTS", 0.79, 0.72, NAME, BONE)
+        line_in(mut st.props, g, t, "WRITTEN IN BLOOD.", -0.10, w, snap, BONE)
+        line_in(mut st.props, g, t, "FREE. OPEN SOURCE.", -0.27, w, snap + 0.25, BONE)
+        line_in(mut st.props, g, t, "GITHUB.COM/40VERSE/PINCHER", -0.41, w, snap + 0.5, 0xe0283e)
+    }
+    if t > snap + 0.75 {
+        if wide {
+            note(mut st.props, g, "PRESENTED BY CRABHIVE. NOT AFFILIATED WITH BLOOD OR ANOMALY.", 0.0, -0.870, 0.028, false, 0x9b9080)
+            note(mut st.props, g, "EVERY FRAME AND EVERY SOUND HERE CAME OUT OF A BLOOD PROGRAM.", 0.0, -0.925, 0.028, false, 0x9b9080)
+        } else {
+            note(mut st.props, g, "PRESENTED BY CRABHIVE. NOT AFFILIATED WITH", 0.0, -0.640, 0.031, false, 0x9b9080)
+            note(mut st.props, g, "BLOOD OR ANOMALY. EVERY FRAME AND EVERY SOUND", 0.0, -0.692, 0.031, false, 0x9b9080)
+            note(mut st.props, g, "HERE CAME OUT OF A BLOOD PROGRAM.", 0.0, -0.744, 0.031, false, 0x9b9080)
+        }
+    }
+}
+
+/// A line of letters as wide as `w` that lands at the moment `at`.
+fn line_in(mut ps: Vec<Prop>, g: Font, t: f32, text: str, y: f32, w: f32, at: f32, c: u32) {
+    if t < at - EARLY { return }
+    let k = w / g.width(text)
+    let p = slab(put(ZERO), 0.0, 0.0, 0.045, Mat { rough: 0.40, grit: 0.05, ..ink(c, 0.4) })
+    p.bev = 0.002
+    set_line(mut ps, g, text, k, k, put(v(w * -0.5, y, std.f32.max(0.0, at - t) / EARLY * 0.5)), p)
+}
