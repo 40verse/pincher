@@ -51,7 +51,7 @@ fn pinch(p: Picture, of: [u32]) -> Mesh needs { std.tasks.Tasks } {
     let a: Vec<f32> = Vec.filled(wide * 2 * (h + 3), 0.0)
     std.tasks.par_for_chunks_mut(mut a, wide * 2, |row, mut o| {
         if row > 0 && row < h + 2 { for col in 1..w + 2 {
-            let at = settle(p, col - 1, row - 1, ways[row * wide + col])
+            let at = settle(p, ways, wide, col, row)
             o[col] = at.0
             o[wide + col] = at.1
         } }
@@ -83,24 +83,30 @@ fn pinch(p: Picture, of: [u32]) -> Mesh needs { std.tasks.Tasks } {
     let spot: Vec<u32> = Vec.filled(ways.len(), 0)
     std.tasks.par_for_chunks_mut(mut spot, wide, |row, mut o| { for col in 0..wide {
         if ways[row * wide + col] != 0 {
-            let x = std.f32.clamp(a[row * 2 * wide + col], 0.0, w.to_f32())
-            let y = std.f32.clamp(a[row * 2 * wide + wide + col], 0.0, h.to_f32())
+            let still = corner(p, ways, wide, col, row)
+            let x = if still { (col - 1).to_f32() } else { std.f32.clamp(a[row * 2 * wide + col], 0.0, w.to_f32()) }
+            let y = if still { (row - 1).to_f32() } else { std.f32.clamp(a[row * 2 * wide + wide + col], 0.0, h.to_f32()) }
             o[col] = ((x * 10.0 + 0.5).to_u32() << 16) | (y * 10.0 + 0.5).to_u32()
         }
     } })
+    // The picture's own corners stay square: a fifth bit makes each of them
+    // count as a place where an outline must stop.
+    for i in [wide + 1, wide + w + 1, (h + 1) * wide + 1, (h + 1) * wide + w + 1] { ways[i] = ways[i] | 16 }
     Mesh { wide, ways, spot }
 }
 
-const SMOOTH: u64 = 10
+const SMOOTH: u64 = 2
 
 @inline
 fn count(bits: u8) -> u8 { (bits & 1) + ((bits >> 1) & 1) + ((bits >> 2) & 1) + (bits >> 3) }
 
 /// A soft edge says where it truly lies: a pixel 30% dark is crossed 30% of
-/// the way over. Moves a plain edge node there, by half a pixel at most.
-fn settle(p: Picture, x: u64, y: u64, bits: u8) -> (f32, f32) {
-    let fx = x.to_f32()
-    let fy = y.to_f32()
+/// the way over. Moves a plain edge node there, by half a pixel at most. A
+/// hard edge says nothing, so its steps have to.
+fn settle(p: Picture, ways: [u8], wide: u64, col: u64, row: u64) -> (f32, f32) {
+    let fx = (col - 1).to_f32()
+    let fy = (row - 1).to_f32()
+    let bits = ways[row * wide + col]
     if count(bits) != 2 { return (fx, fy) }
     // The line through the node's two neighbours, turned a quarter.
     let dx: f32 = if bits == 10 { 0.0 } else if bits & 1 != 0 && bits != 5 { -1.0 } else { 1.0 }
@@ -109,7 +115,7 @@ fn settle(p: Picture, x: u64, y: u64, bits: u8) -> (f32, f32) {
     let nx = 0.0 - dy / len
     let ny = dx / len
     // How far along the way from one side's colour to the other's we are, on
-    // average, just before and just after the node.
+    // average, over the pixel before the node and the pixel after it.
     let far: f32 = 0.0
     let way: f32 = 0.0
     for c in 0..3 {
@@ -119,9 +125,98 @@ fn settle(p: Picture, x: u64, y: u64, bits: u8) -> (f32, f32) {
         far = far + (b - a) * (b - a)
         way = way + (b - a) * (m - a)
     }
-    if far <= FAINT * FAINT { return (fx, fy) }
-    let t = std.f32.clamp(0.5 - way / far, 0.0 - REACH, REACH)
+    let t = std.f32.clamp(1.0 - 2.0 * way / std.f32.max(far, 1.0), 0.0 - REACH, REACH)
+    if far <= FAINT * FAINT || std.f32.abs(t) < HARD {
+        let at = stairs(ways, wide, row * wide + col)
+        return (fx + at.0, fy + at.1)
+    }
     (fx + nx * t, fy + ny * t)
+}
+
+/// Whether a node is a corner somebody drew: a hard one, between colours that
+/// stand apart, and not a step of a slanted line. Smoothing leaves it alone,
+/// so squares stay square and a dot one pixel wide does not melt away.
+fn corner(p: Picture, ways: [u8], wide: u64, col: u64, row: u64) -> bool {
+    let at = row * wide + col
+    let bits = ways[at]
+    if count(bits) != 2 || bits == 5 || bits == 10 { return false }
+    let fx = (col - 1).to_f32()
+    let fy = (row - 1).to_f32()
+    let nx: f32 = if bits & 1 != 0 { 0.5 } else { -0.5 }
+    let ny: f32 = if bits & 2 != 0 { 0.5 } else { -0.5 }
+    // The pixel inside the corner against the one across from it, and
+    // against the next one in: a soft corner fades there, a hard one does not.
+    let gap: f32 = 0.0
+    let fade: f32 = 0.0
+    for c in 0..3 {
+        let in_ = shade(p, fx + nx, fy + ny, c)
+        let out = shade(p, fx - nx, fy - ny, c)
+        let past = shade(p, fx - 3.0 * nx, fy - 3.0 * ny, c)
+        gap = gap + (in_ - out) * (in_ - out)
+        fade = fade + (past - out) * (past - out)
+    }
+    if gap < STARK * STARK || fade * 25.0 > gap { return false }
+    let off = stairs(ways, wide, at)
+    off.0 == 0.0 && off.1 == 0.0
+}
+
+/// Colours this far apart make a corner worth keeping sharp.
+const STARK: f32 = 120.0
+
+/// A shift smaller than this means the edge has no soft pixels to go by.
+const HARD: f32 = 0.04
+
+/// A staircase is a slanted line seen through pixels. The line goes through
+/// the middle of every step, so says how far a node is from it.
+fn stairs(ways: [u8], wide: u64, at: u64) -> (f32, f32) {
+    let bits = ways[at]
+    if bits == 5 || bits == 10 {
+        let d: u8 = if bits == 5 { 0 } else { 1 }
+        let p = rise(ways, wide, at, d)
+        let q = rise(ways, wide, at, d + 2)
+        let off = (p.1 * q.0 + q.1 * p.0) / (p.0 + q.0)
+        return if bits == 5 { (0.0, off) } else { (off, 0.0) }
+    }
+    // A corner: half way up its own step, along or down or both.
+    let across: u8 = if bits & 1 != 0 { 0 } else { 2 }
+    let down: u8 = if bits & 2 != 0 { 1 } else { 3 }
+    let y = stepped(ways, wide, at, across ^ 2, down)
+    let x = stepped(ways, wide, at, down ^ 2, across)
+    if x != 0.0 && y != 0.0 { (x / 2.0, y / 2.0) } else { (x, y) }
+}
+
+/// Follows a straight run from `at` towards `d` to its end: how far that is,
+/// and which way it steps there by half a pixel, if it does.
+fn rise(ways: [u8], wide: u64, at: u64, d: u8) -> (f32, f32) {
+    let i = at
+    for n in 1..RUN {
+        i = ahead(i, wide, d)
+        let bits = ways[i]
+        if bits == ways[at] { continue }
+        if count(bits) != 2 { return (n.to_f32(), 0.0) }
+        // Turned: the one way out that is not back.
+        let turn: u8 = 0
+        while turn == d ^ 2 || (bits >> turn) & 1 == 0 { turn = turn + 1 }
+        return (n.to_f32(), stepped(ways, wide, i, d, turn))
+    }
+    (RUN.to_f32(), 0.0)
+}
+
+/// Half a pixel towards `turn` when the edge, heading `d`, turns that way at
+/// `at` for one pixel only and then heads `d` again.
+@inline
+fn stepped(ways: [u8], wide: u64, at: u64, d: u8, turn: u8) -> f32 {
+    if ways[ahead(at, wide, turn)] != (1u8 << d) | (1u8 << (turn ^ 2)) { return 0.0 }
+    if turn < 2 { 0.5 } else { -0.5 }
+}
+
+/// The longest run looked at. Beyond this a line is as good as level.
+const RUN: u64 = 24
+
+/// The node next to `i` towards `d`: east, south, west, north.
+@inline
+fn ahead(i: u64, wide: u64, d: u8) -> u64 {
+    if d == 0 { i + 1 } else if d == 1 { i + wide } else if d == 2 { i - 1 } else { i - wide }
 }
 
 /// Sides closer than this in colour say nothing about where the edge is.

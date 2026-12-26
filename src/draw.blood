@@ -4,19 +4,35 @@ namespace pincher
 struct Pen {
     ring: Vec<u32>,
     seen: Vec<bool>,
-    line: Vec<u32>,
-    keep: Vec<bool>,
+    x: Vec<f32>,
+    y: Vec<f32>,
+    u: Vec<f32>,
     todo: Vec<u64>,
-    path: Vec<u32>,
+    cuts: Vec<Cut>,
+    path: Vec<Cut>,
 }
+
+fn Pen.new() -> Pen { Pen { ring: [], seen: [], x: [], y: [], u: [], todo: [], cuts: [], path: [] } }
+
+/// One stretch of outline from `a` to `b`. A curve is steered by `c` and `d`;
+/// a straight line has `c` at `a` and `d` at `b`. All are packed like `spot`.
+@derive(Copy)
+struct Cut {
+    a: u32,
+    c: u32,
+    d: u32,
+    b: u32,
+}
+
+@inline
+fn straight(k: Cut) -> bool { k.a == k.c && k.b == k.d }
 
 /// The outline of one region as SVG path data, holes and all.
 fn Pen.outline(mut s: Pen, mesh: Mesh, w: u64, cells: [u32], place: [u32], mut out: std.bytes.Bytes) {
     let wide = mesh.wide
     s.seen.clear()
     for c in cells { s.seen.push(false) }
-    let last = 0i64
-    let down = 0i64
+    let at: u32 = 0
     for n in 0..cells.len() {
         let i = cells[n].to_u64()
         let start = (i / w + 1) * wide + i % w + 1
@@ -49,21 +65,36 @@ fn Pen.outline(mut s: Pen, mesh: Mesh, w: u64, cells: [u32], place: [u32], mut o
             if k == start && way == 0 { break }
         }
         s.simplify(mesh)
-        if s.path.len() < 3 { continue }
+        // Out along a line and back again encloses nothing.
+        if s.path.len() < 3 && (s.path.is_empty() || (straight(s.path[0]) && straight(s.path[s.path.len() - 1]))) { continue }
+        out.push_byte(109)
+        step(mut out, at, s.path[0].a, false)
+        let was: u8 = 0
         for q in 0..s.path.len() {
-            let x = (s.path[q] >> 16).to_i64()
-            let y = (s.path[q] & 65535).to_i64()
-            if q == 0 { out.push_byte(109) } else if q == 1 { out.push_byte(108) }
-            number(mut out, x - last, q > 1)
-            number(mut out, y - down, true)
-            last = x
-            down = y
+            let k = s.path[q]
+            let line = straight(k)
+            // Closing the outline draws the last line by itself.
+            if line && q + 1 == s.path.len() { break }
+            let is: u8 = if line { 108 } else { 99 }
+            if is != was { out.push_byte(is) }
+            if !line {
+                step(mut out, k.a, k.c, is == was)
+                step(mut out, k.a, k.d, true)
+            }
+            step(mut out, k.a, k.b, is == was || !line)
+            was = is
         }
         out.push_byte(122)
         // Closing goes back to where the outline began.
-        last = (s.path[0] >> 16).to_i64()
-        down = (s.path[0] & 65535).to_i64()
+        at = s.path[0].a
     }
+}
+
+/// Writes the way from `a` to `b`.
+@inline
+fn step(mut out: std.bytes.Bytes, a: u32, b: u32, gap: bool) {
+    number(mut out, (b >> 16).to_i64() - (a >> 16).to_i64(), gap)
+    number(mut out, (b & 65535).to_i64() - (a & 65535).to_i64(), true)
 }
 
 @inline
@@ -103,77 +134,189 @@ fn Pen.simplify(mut s: Pen, mesh: Mesh) {
                 far = i
             }
         }
-        if n < 5 {
-            for i in 0..n { s.path.push(mesh.spot[s.ring[i].to_u64()]) }
-            return
-        }
-        s.piece(mesh, low, far)
-        s.piece(mesh, low + far, n - far)
+        s.piece(mesh, low, far, true)
+        s.piece(mesh, low + far, n - far, true)
         return
     }
     let from_ = first
     for i in first + 1..first + n + 1 {
         if i < first + n && count(mesh.ways[s.ring[i % n].to_u64()]) == 2 { continue }
-        s.piece(mesh, from_, i - from_)
+        s.piece(mesh, from_, i - from_, false)
         from_ = i
     }
 }
 
-/// Adds one piece of the ring to the path: its start and what must be kept,
-/// but not its end, which starts the next piece.
-fn Pen.piece(mut s: Pen, mesh: Mesh, from_: u64, steps: u64) {
+/// Adds one piece of the ring to the path, as few lines and curves as will do.
+/// `round` says the edge carries on past both ends.
+fn Pen.piece(mut s: Pen, mesh: Mesh, from_: u64, steps: u64, round: bool) {
     let n = s.ring.len()
     let a = s.ring[from_ % n]
     let b = s.ring[(from_ + steps) % n]
-    let back = b < a || (a == b && s.ring[(from_ + steps - 1) % n] < s.ring[(from_ + 1) % n])
-    s.line.clear()
-    s.keep.clear()
-    for i in 0..steps + 1 {
-        let at = if back { from_ + steps - i } else { from_ + i }
-        s.line.push(mesh.spot[s.ring[at % n].to_u64()])
-        s.keep.push(false)
+    let back = b < a || (a == b && s.ring[(from_ + n + steps - 1) % n] < s.ring[(from_ + 1) % n])
+    s.x.clear()
+    s.y.clear()
+    // A few extra points at each end show which way the edge is heading.
+    for i in 0..steps + 1 + 2 * LEAN {
+        let j = if round { i } else { std.num.clamp(i, LEAN, steps + LEAN) }
+        let at = if back { from_ + 4 * n + steps + LEAN - j } else { from_ + 4 * n + j - LEAN }
+        let p = mesh.spot[s.ring[at % n].to_u64()]
+        s.x.push((p >> 16).to_f32())
+        s.y.push((p & 65535).to_f32())
     }
-    s.keep[0] = true
-    s.keep[steps] = true
+    s.cuts.clear()
     s.todo.clear()
-    s.todo.push(0)
     s.todo.push(steps)
+    s.todo.push(0)
     while s.todo.len() > 0 {
-        let hi = s.todo[s.todo.len() - 1]
-        let lo = s.todo[s.todo.len() - 2]
+        let lo = s.todo[s.todo.len() - 1]
+        let hi = s.todo[s.todo.len() - 2]
         s.todo.truncate(s.todo.len() - 2)
-        if hi - lo < 2 { continue }
-        let ax = (s.line[lo] >> 16).to_i64()
-        let ay = (s.line[lo] & 65535).to_i64()
-        let dx = (s.line[hi] >> 16).to_i64() - ax
-        let dy = (s.line[hi] & 65535).to_i64() - ay
-        let span = dx * dx + dy * dy
-        let most: i64 = 0
-        let who = lo
+        let who = s.fit(lo + LEAN, hi + LEAN, (mesh.wide - 3).to_f32() * 10.0)
+        if who == 0 { continue }
+        s.todo.push(hi)
+        s.todo.push(who - LEAN)
+        s.todo.push(who - LEAN)
+        s.todo.push(lo)
+    }
+    for i in 0..s.cuts.len() {
+        let k = s.cuts[if back { s.cuts.len() - 1 - i } else { i }]
+        if straight(k) && k.a == k.b { continue }
+        s.path.push(if back { Cut { a: k.b, c: k.d, d: k.c, b: k.a } } else { k })
+    }
+}
+
+/// How many points either side show which way an edge is heading.
+const LEAN: u64 = 3
+
+/// How far a line or a curve may stray from the edge it stands for, and how
+/// far a line may on a stretch too short for curves. Squared tenths of a pixel.
+const LINE: f32 = 6.0
+const CURVE: f32 = 16.0
+const SHORT: f32 = 36.0
+
+/// Fits one line or one curve from point `lo` to `hi` and keeps it if it is
+/// close enough. If not, says where to divide.
+fn Pen.fit(mut s: Pen, lo: u64, hi: u64, wide: f32) -> u64 {
+    let ax = s.x[lo]
+    let ay = s.y[lo]
+    let bx = s.x[hi]
+    let by = s.y[hi]
+    let dx = bx - ax
+    let dy = by - ay
+    let span = dx * dx + dy * dy
+    let most: f32 = 0.0
+    let who: u64 = 0
+    for i in lo + 1..hi {
+        let px = s.x[i] - ax
+        let py = s.y[i] - ay
+        // A piece that ends where it began has no line: use distance.
+        let off = px * dy - py * dx
+        let d = if span == 0.0 { px * px + py * py } else { off * off / span }
+        if d > most {
+            most = d
+            who = i
+        }
+    }
+    let short = hi - lo < 6
+    if most <= if short { SHORT } else { LINE } {
+        let a = spot(ax, ay, wide)
+        let b = spot(bx, by, wide)
+        s.cuts.push(Cut { a, c: a, d: b, b })
+        return 0
+    }
+    if short || span == 0.0 { return who }
+    // Least squares for the two handles, along the way the edge heads at each
+    // end (Schneider, "An algorithm for automatically fitting digitized
+    // curves", Graphics Gems, 1990).
+    let t = s.heading(lo, true)
+    let q = s.heading(hi, false)
+    s.u.clear()
+    let long: f32 = 0.0
+    for i in lo..hi + 1 {
+        if i > lo { long = long + reach(s.x[i] - s.x[i - 1], s.y[i] - s.y[i - 1]) }
+        s.u.push(long)
+    }
+    for i in 0..s.u.len() { s.u[i] = s.u[i] / long }
+    for round in 0..4 {
+        let tt: f32 = 0.0
+        let tq: f32 = 0.0
+        let qq: f32 = 0.0
+        let tx: f32 = 0.0
+        let qx: f32 = 0.0
+        for i in lo..hi + 1 {
+            let u = s.u[i - lo]
+            let v = 1.0 - u
+            let b1 = 3.0 * u * v * v
+            let b2 = 3.0 * u * u * v
+            let head = v * v * v + b1
+            let tail = u * u * u + b2
+            let rx = s.x[i] - ax * head - bx * tail
+            let ry = s.y[i] - ay * head - by * tail
+            tt = tt + b1 * b1
+            tq = tq - b1 * b2 * (t.0 * q.0 + t.1 * q.1)
+            qq = qq + b2 * b2
+            tx = tx + b1 * (rx * t.0 + ry * t.1)
+            qx = qx - b2 * (rx * q.0 + ry * q.1)
+        }
+        let det = tt * qq - tq * tq
+        let e = (tx * qq - qx * tq) / det
+        let f = (qx * tt - tx * tq) / det
+        if !(e > 0.0 && f > 0.0 && e < 3.0 * long && f < 3.0 * long) {
+            e = long / 3.0
+            f = e
+        }
+        let k = Cut { a: spot(ax, ay, wide), c: spot(ax + t.0 * e, ay + t.1 * e, wide), d: spot(bx - q.0 * f, by - q.1 * f, wide), b: spot(bx, by, wide) }
+        let cx = (k.c >> 16).to_f32()
+        let cy = (k.c & 65535).to_f32()
+        let ex = (k.d >> 16).to_f32()
+        let ey = (k.d & 65535).to_f32()
+        most = 0.0
         for i in lo + 1..hi {
-            let px = (s.line[i] >> 16).to_i64() - ax
-            let py = (s.line[i] & 65535).to_i64() - ay
-            // A piece that ends where it began has no line: use distance.
-            let d = if span == 0 { px * px + py * py } else { std.num.max(px * dy - py * dx, py * dx - px * dy) }
+            let u = s.u[i - lo]
+            let v = 1.0 - u
+            let gx = ((ax * v + 3.0 * cx * u) * v + 3.0 * ex * u * u) * v + bx * u * u * u - s.x[i]
+            let gy = ((ay * v + 3.0 * cy * u) * v + 3.0 * ey * u * u) * v + by * u * u * u - s.y[i]
+            let d = gx * gx + gy * gy
             if d > most {
                 most = d
                 who = i
             }
+            // Slide the point along the curve to where it is nearest.
+            let hx = 3.0 * ((cx - ax) * v * v + 2.0 * (ex - cx) * u * v + (bx - ex) * u * u)
+            let hy = 3.0 * ((cy - ay) * v * v + 2.0 * (ey - cy) * u * v + (by - ey) * u * u)
+            let jx = 6.0 * ((ex - 2.0 * cx + ax) * v + (bx - 2.0 * ex + cx) * u)
+            let jy = 6.0 * ((ey - 2.0 * cy + ay) * v + (by - 2.0 * ey + cy) * u)
+            let slope = hx * hx + hy * hy + gx * jx + gy * jy
+            if slope > 0.0 { s.u[i - lo] = std.f32.clamp(u - (gx * hx + gy * hy) / slope, 0.0, 1.0) }
         }
-        let wide = if span == 0 { most.to_f64() } else { most.to_f64() * most.to_f64() / span.to_f64() }
-        if wide > SLACK * SLACK {
-            s.keep[who] = true
-            s.todo.push(lo)
-            s.todo.push(who)
-            s.todo.push(who)
-            s.todo.push(hi)
+        if most <= CURVE {
+            s.cuts.push(k)
+            return 0
         }
+        if most > CURVE * 9.0 { break }
     }
-    for i in 0..steps {
-        let at = if back { steps - i } else { i }
-        if s.keep[at] && (s.path.is_empty() || s.path[s.path.len() - 1] != s.line[at]) { s.path.push(s.line[at]) }
-    }
+    who
 }
 
-/// How far a line may stray from the edge it stands for, in tenths of a pixel.
-const SLACK: f64 = 6.0
+/// Which way the edge is heading at point `i`: leaving it, or arriving. The
+/// two differ only at a corner.
+fn Pen.heading(s: Pen, i: u64, leaving: bool) -> (f32, f32) {
+    let ax = s.x[i] - s.x[i - LEAN]
+    let ay = s.y[i] - s.y[i - LEAN]
+    let bx = s.x[i + LEAN] - s.x[i]
+    let by = s.y[i + LEAN] - s.y[i]
+    let corner = ax * bx + ay * by < 0.8 * reach(ax, ay) * reach(bx, by)
+    let x = if !corner { ax + bx } else if leaving { bx } else { ax }
+    let y = if !corner { ay + by } else if leaving { by } else { ay }
+    let long = std.f32.max(reach(x, y), 1.0e-6)
+    (x / long, y / long)
+}
+
+@inline
+fn reach(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+/// Packs a point, kept where the number fits and never past the right side.
+@inline
+fn spot(x: f32, y: f32, wide: f32) -> u32 {
+    (std.f32.clamp(x + 0.5, 0.0, wide).to_u32() << 16) | std.f32.clamp(y + 0.5, 0.0, 65535.0).to_u32()
+}

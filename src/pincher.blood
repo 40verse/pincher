@@ -74,7 +74,7 @@ fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette) -> std.bytes.Bytes ne
     }
     let parts = std.tasks.par_map_dynamic(runs, 1, |run| {
         let out = std.bytes.Bytes.with_capacity(65536)
-        let pen = Pen { ring: [], seen: [], line: [], keep: [], todo: [], path: [] }
+        let pen = Pen.new()
         let patch = Patch { x: [], y: [], ink: [], t: [], mid: [0.0, 0.0, 0.0] }
         let d = std.bytes.Bytes.new()
         for id in run.0..run.1 {
