@@ -1,5 +1,7 @@
 # The Pincher ad
 
+![PINCHER, with a claw for its C. Written in Blood. Free. Open source.](still.jpg)
+
 Eighteen seconds, tall and wide. One Blood program draws every frame and makes every sound. Pincher traced the claw, the lettering, the license page and the landscape first, so the shapes on screen are its own drawings.
 
 ```sh

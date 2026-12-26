@@ -285,7 +285,7 @@ fn Reel.claim(s: Reel, t: f32, wide: bool, mut st: Stage) {
     let fall = std.f32.max(0.0, 0.0 - u) / EARLY
     let lean: f32 = if wide { 0.0 } else if n == 0 { 0.20 } else if n == 2 { -0.07 } else { 0.0 }
     let m = turned(v(0.0, 0.0, 0.02 + fall * far * 0.5), 0.0, 0.0, lean)
-    let w = vw * (if wide { 1.62 } else { 1.54 })
+    let w = vw * (if wide { 1.62 } else if n == 2 { 1.46 } else { 1.54 })
     let h = vh * (if wide { 1.5 } else { 1.66 })
     let mat = Mat { rough: 0.42, grit: 0.10, ..ink(over, 0.4) }
     let rows = Vec.new<Row>()
@@ -476,7 +476,7 @@ fn Reel.deed(s: Reel, t: f32, wide: bool, mut st: Stage) {
     // Down the page, to the line, along with the pen, then up to see it whole.
     let go = smooth(t, DEED + 0.15, SIGN - 0.05)
     let along = smooth(t, SIGN, SIGN + 1.55)
-    let rise = smooth(t, SIGN + 1.15, SIGN + 2.15)
+    let rise = smooth(t, SIGN + 1.15, SIGN + (if wide { 2.15 } else { 2.0 }))
     let look0 = if wide { v(-0.32, 0.95, 0.0) } else { v(-0.17, 0.92, 0.0) }
     let look1 = v(-0.62, -0.72, 0.0)
     let look2 = v(0.30, -0.76, 0.0)
@@ -484,7 +484,7 @@ fn Reel.deed(s: Reel, t: f32, wide: bool, mut st: Stage) {
     st.look = look0.mix(look1, go).mix(look2, along).mix(look3, rise)
     let eye0 = if wide { v(-0.10, -0.85, 0.85) } else { v(0.10, -1.35, 2.15) }
     let eye1 = if wide { v(0.10, -0.62, 0.62) } else { v(0.12, -0.72, 0.98) }
-    let eye3 = if wide { v(0.0, -0.95, 1.55) } else { v(0.0, -1.10, 2.95) }
+    let eye3 = if wide { v(0.0, -0.95, 1.55) } else { v(0.0, -1.32, 3.56) }
     let hop = v(0.0, 0.0, 0.30 * std.f32.sin(go * 3.14159))
     st.eye = st.look.add(eye0.mix(eye1, go).mix(eye3, rise)).add(hop).add(jolt(t, SIGN + 2.0, 0.012))
     st.tilt = -0.28 * (1.0 - go) - 0.10 * go * (1.0 - rise)
