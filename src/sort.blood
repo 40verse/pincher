@@ -1,0 +1,177 @@
+namespace pincher
+
+/// The colours a picture is sorted into, in CIELAB.
+pub struct Palette {
+    l: Vec<f32>,
+    a: Vec<f32>,
+    b: Vec<f32>,
+}
+
+/// Picks the `want` colours that describe the picture best: k-means over a
+/// 32 by 32 by 32 tally of its colours, so every pixel counts and the cost
+/// does not grow with the picture.
+fn pick(p: Picture, lab: [f32], want: u64) -> Palette needs { std.tasks.Tasks } {
+    let jobs: Vec<u64> = [0, 1, 2, 3, 4, 5, 6, 7]
+    let parts = std.tasks.par_map_dynamic(jobs, 1, |j| { tally(p, lab, p.h * j / 8, p.h * (j + 1) / 8) })
+    let l = Vec.new<f32>()
+    let a = Vec.new<f32>()
+    let b = Vec.new<f32>()
+    let n = Vec.new<f32>()
+    for bin in 0..32768 {
+        let s: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+        for part in parts { for c in 0..4 { s[c] = s[c] + part[bin * 4 + c] } }
+        if s[3] > 0.0 {
+            l.push((s[0] / s[3]).to_f32())
+            a.push((s[1] / s[3]).to_f32())
+            b.push((s[2] / s[3]).to_f32())
+            n.push(s[3].to_f32())
+        }
+    }
+    let m = n.len()
+    // Pad to whole groups of eight with weightless points.
+    while l.len() % 8 != 0 {
+        l.push(0.0)
+        a.push(0.0)
+        b.push(0.0)
+        n.push(0.0)
+    }
+    let pal = Palette { l: [], a: [], b: [] }
+    if m == 0 { return pal }
+    let top: u64 = 0
+    for i in 0..m { if n[i] > n[top] { top = i } }
+    let far: Vec<f32> = Vec.filled(l.len(), 1.0e30)
+    let seed: u32 = 12345
+    while true {
+        pal.l.push(l[top])
+        pal.a.push(a[top])
+        pal.b.push(b[top])
+        if pal.l.len() >= std.num.min(want, m) { break }
+        // The next colour is drawn by how badly it is served so far.
+        let kl = std.simd.f32x8.splat(l[top])
+        let ka = std.simd.f32x8.splat(a[top])
+        let kb = std.simd.f32x8.splat(b[top])
+        let total: f64 = 0.0
+        let i: u64 = 0
+        while i < l.len() {
+            let dl = std.simd.f32x8.load_slice(l, i) - kl
+            let da = std.simd.f32x8.load_slice(a, i) - ka
+            let db = std.simd.f32x8.load_slice(b, i) - kb
+            let d = std.simd.f32x8.fma(dl, dl, std.simd.f32x8.fma(da, da, db * db))
+            let e = std.simd.f32x8.min(d, std.simd.f32x8.load_slice(far, i))
+            std.simd.f32x8.store_slice(e, mut far, i)
+            total = total + std.simd.f32x8.reduce_add(e * std.simd.f32x8.load_slice(n, i)).to_f64()
+            i = i + 8
+        }
+        if !(total > 0.0) { break }
+        seed = next(seed)
+        let left = seed.to_f64() / 4294967296.0 * total
+        top = 0
+        while top < m - 1 {
+            left = left - (far[top] * n[top]).to_f64()
+            if left <= 0.0 { break }
+            top = top + 1
+        }
+    }
+    let k = pal.l.len()
+    let own: Vec<u32> = Vec.filled(l.len(), 0)
+    for round in 0..ROUNDS {
+        std.tasks.par_for_chunks_mut(mut own, 1024, |c, mut o| {
+            let i = c * 1024
+            let j = i + o.len()
+            nearest(l[i..j], a[i..j], b[i..j], pal, mut o)
+        })
+        let s: Vec<f64> = Vec.filled(k * 4, 0.0)
+        for i in 0..m {
+            let j = own[i].to_u64() * 4
+            let q = n[i].to_f64()
+            s[j] = s[j] + q * l[i].to_f64()
+            s[j + 1] = s[j + 1] + q * a[i].to_f64()
+            s[j + 2] = s[j + 2] + q * b[i].to_f64()
+            s[j + 3] = s[j + 3] + q
+        }
+        for j in 0..k { if s[j * 4 + 3] > 0.0 {
+            pal.l[j] = (s[j * 4] / s[j * 4 + 3]).to_f32()
+            pal.a[j] = (s[j * 4 + 1] / s[j * 4 + 3]).to_f32()
+            pal.b[j] = (s[j * 4 + 2] / s[j * 4 + 3]).to_f32()
+        } }
+    }
+    pal
+}
+
+const ROUNDS: u64 = 16
+
+/// Sums of lightness, colour and count for each of the 32768 coarse colours.
+fn tally(p: Picture, lab: [f32], from_: u64, to: u64) -> Vec<f64> {
+    let t: Vec<f64> = Vec.filled(32768 * 4, 0.0)
+    let w = p.w
+    for y in from_..to { for x in 0..w {
+        let i = (y * w + x) * 4
+        if p.px[i + 3] < 128 { continue }
+        let bin = ((p.px[i] >> 3).to_u64() << 10) | ((p.px[i + 1] >> 3).to_u64() << 5) | (p.px[i + 2] >> 3).to_u64()
+        let q = y * w * 3 + x
+        t[bin * 4] = t[bin * 4] + lab[q].to_f64()
+        t[bin * 4 + 1] = t[bin * 4 + 1] + lab[q + w].to_f64()
+        t[bin * 4 + 2] = t[bin * 4 + 2] + lab[q + 2 * w].to_f64()
+        t[bin * 4 + 3] = t[bin * 4 + 3] + 1.0
+    } }
+    t
+}
+
+/// Xorshift: small, seeded, and the same on every machine.
+@overflow(wrap)
+fn next(s: u32) -> u32 {
+    let z = s ^ (s << 13)
+    z = z ^ (z >> 17)
+    z ^ (z << 5)
+}
+
+/// The palette colour closest to each point, eight points at a time.
+fn nearest(l: [f32], a: [f32], b: [f32], pal: Palette, mut out: [u32]) {
+    let k = pal.l.len()
+    let n = out.len()
+    let i: u64 = 0
+    while i + 8 <= n {
+        let x = std.simd.f32x8.load_slice(l, i)
+        let y = std.simd.f32x8.load_slice(a, i)
+        let z = std.simd.f32x8.load_slice(b, i)
+        let best = std.simd.f32x8.splat(1.0e30)
+        let who = std.simd.u32x8.splat(0)
+        for j in 0..k {
+            let dl = x - std.simd.f32x8.splat(pal.l[j])
+            let da = y - std.simd.f32x8.splat(pal.a[j])
+            let db = z - std.simd.f32x8.splat(pal.b[j])
+            let d = std.simd.f32x8.fma(dl, dl, std.simd.f32x8.fma(da, da, db * db))
+            let m = d < best
+            best = std.simd.f32x8.select(m, d, best)
+            who = std.simd.u32x8.select(m, std.simd.u32x8.splat(j.to_u32()), who)
+        }
+        std.simd.u32x8.store_slice(who, mut out, i)
+        i = i + 8
+    }
+    while i < n {
+        let best: f32 = 1.0e30
+        for j in 0..k {
+            let dl = l[i] - pal.l[j]
+            let da = a[i] - pal.a[j]
+            let db = b[i] - pal.b[j]
+            let d = dl * dl + da * da + db * db
+            if d < best {
+                best = d
+                out[i] = j.to_u32()
+            }
+        }
+        i = i + 1
+    }
+}
+
+/// Gives every pixel its colour. See-through pixels get one past the last.
+fn sort(p: Picture, lab: [f32], pal: Palette) -> Vec<u32> needs { std.tasks.Tasks } {
+    let w = p.w
+    let tone: Vec<u32> = Vec.filled(w * p.h, 0)
+    std.tasks.par_for_chunks_mut(mut tone, w, |y, mut o| {
+        let q = y * w * 3
+        nearest(lab[q..q + w], lab[q + w..q + 2 * w], lab[q + 2 * w..q + 3 * w], pal, mut o)
+        for x in 0..w { if p.px[(y * w + x) * 4 + 3] < 128 { o[x] = pal.l.len().to_u32() } }
+    })
+    tone
+}

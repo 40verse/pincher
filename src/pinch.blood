@@ -1,0 +1,151 @@
+namespace pincher
+
+/// The edges between regions, held once. Every corner between pixels is a
+/// node, so the two regions along an edge read the very same points and no
+/// gap can open between them.
+///
+/// A node sits at `row * wide + column`, with one spare row and column all
+/// round. `ways` has a bit for each edge that leaves it: east 1, south 2,
+/// west 4, north 8. `spot` is where it ended up, in tenths of a pixel, across
+/// in the high half and down in the low half.
+struct Mesh {
+    wide: u64,
+    ways: Vec<u8>,
+    spot: Vec<u32>,
+}
+
+/// Which way the edges run.
+fn wire(of: [u32], w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let wide = std.num.max(w + 3, 12)
+    let ways: Vec<u8> = Vec.filled(wide * (h + 3), 0)
+    let none = 4294967295u32
+    std.tasks.par_for_chunks_mut(mut ways, wide, |row, mut o| {
+        if row > 0 && row < h + 2 {
+            let nw = none
+            let sw = none
+            for col in 1..w + 2 {
+                let ne = if row > 1 && col <= w { of[(row - 2) * w + col - 1] } else { none }
+                let se = if row <= h && col <= w { of[(row - 1) * w + col - 1] } else { none }
+                let bits: u8 = 0
+                if ne != se { bits = bits | 1 }
+                if sw != se { bits = bits | 2 }
+                if nw != sw { bits = bits | 4 }
+                if nw != ne { bits = bits | 8 }
+                o[col] = bits
+                nw = ne
+                sw = se
+            }
+        }
+    })
+    ways
+}
+
+/// Places every node: first where the picture says the edge really is, then
+/// smoothed until the pixel staircase is gone.
+fn pinch(p: Picture, of: [u32]) -> Mesh needs { std.tasks.Tasks } {
+    let w = p.w
+    let h = p.h
+    let wide = std.num.max(w + 3, 12)
+    let ways = wire(of, w, h)
+    let grey: Vec<f32> = Vec.filled(w * h, 0.0)
+    std.tasks.par_for_chunks_mut(mut grey, w * BAND, |c, mut o| { for i in 0..o.len() {
+        let q = (c * w * BAND + i) * 4
+        o[i] = 0.299 * p.px[q].to_f32() + 0.587 * p.px[q + 1].to_f32() + 0.114 * p.px[q + 2].to_f32()
+    } })
+    // Each row of `a` is a row of across, then a row of down.
+    let a: Vec<f32> = Vec.filled(wide * 2 * (h + 3), 0.0)
+    std.tasks.par_for_chunks_mut(mut a, wide * 2, |row, mut o| {
+        if row > 0 && row < h + 2 { for col in 1..w + 2 {
+            let at = settle(grey, w, h, col - 1, row - 1, ways[row * wide + col])
+            o[col] = at.0
+            o[wide + col] = at.1
+        } }
+    })
+    // The share each neighbour has in a node's average: four rows for each row.
+    let pull: Vec<f32> = Vec.filled(wide * 4 * (h + 3), 0.0)
+    std.tasks.par_for_chunks_mut(mut pull, wide * 4, |row, mut o| { for col in 0..wide {
+        let bits = ways[row * wide + col]
+        if bits != 0 {
+            let part = 1.0 / count(bits).to_f32()
+            for d in 0..4 { if (bits >> d.to_u8()) & 1 == 1 { o[d * wide + col] = part } }
+        }
+    } })
+    let b: Vec<f32> = Vec.filled(a.len(), 0.0)
+    for round in 0..SMOOTH {
+        slide(a, pull, wide, w, h, 0.633, mut b)
+        slide(b, pull, wide, w, h, -0.681, mut a)
+    }
+    let spot: Vec<u32> = Vec.filled(ways.len(), 0)
+    std.tasks.par_for_chunks_mut(mut spot, wide, |row, mut o| { for col in 0..wide {
+        if ways[row * wide + col] != 0 {
+            let x = std.f32.clamp(a[row * 2 * wide + col], 0.0, w.to_f32())
+            let y = std.f32.clamp(a[row * 2 * wide + wide + col], 0.0, h.to_f32())
+            o[col] = ((x * 10.0 + 0.5).to_u32() << 16) | (y * 10.0 + 0.5).to_u32()
+        }
+    } })
+    Mesh { wide, ways, spot }
+}
+
+const SMOOTH: u64 = 10
+
+@inline
+fn count(bits: u8) -> u8 { (bits & 1) + ((bits >> 1) & 1) + ((bits >> 2) & 1) + (bits >> 3) }
+
+/// A soft edge says where it truly lies: a pixel 30% dark is crossed 30% of
+/// the way over. Moves a plain edge node there, by half a pixel at most.
+fn settle(grey: [f32], w: u64, h: u64, x: u64, y: u64, bits: u8) -> (f32, f32) {
+    let fx = x.to_f32()
+    let fy = y.to_f32()
+    if count(bits) != 2 { return (fx, fy) }
+    // The line through the node's two neighbours, turned a quarter.
+    let dx: f32 = if bits == 10 { 0.0 } else if bits & 1 != 0 && bits != 5 { -1.0 } else { 1.0 }
+    let dy: f32 = if bits == 5 { 0.0 } else if bits & 2 != 0 { 1.0 } else { -1.0 }
+    let len = std.f32.sqrt(dx * dx + dy * dy)
+    let nx = 0.0 - dy / len
+    let ny = dx / len
+    let p = shade(grey, w, h, fx - nx * 1.5, fy - ny * 1.5)
+    let q = shade(grey, w, h, fx + nx * 1.5, fy + ny * 1.5)
+    if std.f32.abs(p - q) <= 25.0 { return (fx, fy) }
+    let m = (shade(grey, w, h, fx - nx * 0.5, fy - ny * 0.5) + shade(grey, w, h, fx + nx * 0.5, fy + ny * 0.5)) / 2.0
+    let t = std.f32.clamp(0.5 - (m - q) / (p - q), -0.5, 0.5)
+    (fx - nx * t, fy - ny * t)
+}
+
+@inline
+fn shade(grey: [f32], w: u64, h: u64, x: f32, y: f32) -> f32 {
+    grey[std.num.min(y.to_u64(), h - 1) * w + std.num.min(x.to_u64(), w - 1)]
+}
+
+/// Moves every node towards the middle of its neighbours by `by`, or away
+/// when `by` is below zero. One of each in turn smooths without shrinking.
+/// Nodes on the picture's rim only slide along it.
+fn slide(a: [f32], pull: [f32], wide: u64, w: u64, h: u64, by: f32, mut b: Vec<f32>) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut b, wide * 2 * BAND, |c, mut o| {
+        let k = std.simd.f32x8.splat(by)
+        for r in 0..o.len() / (wide * 2) {
+            let row = c * BAND + r
+            if row == 0 || row > h + 1 { continue }
+            let e = row * 4 * wide
+            for axis in 0..2 {
+                let at = row * 2 * wide + axis * wide
+                let to = r * 2 * wide + axis * wide
+                let col: u64 = 1
+                while col < w + 2 {
+                    // The last group overlaps the one before instead of running over.
+                    let i = std.num.min(col, wide - 9)
+                    let here = std.simd.f32x8.load_slice(a, at + i)
+                    let sum = std.simd.f32x8.load_slice(pull, e + i) * std.simd.f32x8.load_slice(a, at + i + 1)
+                    sum = std.simd.f32x8.fma(std.simd.f32x8.load_slice(pull, e + wide + i), std.simd.f32x8.load_slice(a, at + i + 2 * wide), sum)
+                    sum = std.simd.f32x8.fma(std.simd.f32x8.load_slice(pull, e + 2 * wide + i), std.simd.f32x8.load_slice(a, at + i - 1), sum)
+                    sum = std.simd.f32x8.fma(std.simd.f32x8.load_slice(pull, e + 3 * wide + i), std.simd.f32x8.load_slice(a, at + i - 2 * wide), sum)
+                    std.simd.f32x8.store_slice(std.simd.f32x8.fma(k, sum - here, here), mut o, to + i)
+                    col = col + 8
+                }
+            }
+            o[r * 2 * wide + 1] = 0.0
+            o[r * 2 * wide + w + 1] = w.to_f32()
+            if row == 1 { for col in 0..wide { o[r * 2 * wide + wide + col] = 0.0 } }
+            if row == h + 1 { for col in 0..wide { o[r * 2 * wide + wide + col] = h.to_f32() } }
+        }
+    })
+}
