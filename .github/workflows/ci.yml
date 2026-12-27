@@ -57,6 +57,9 @@ jobs:
             pincher "$p" -o "out/$n-small.svg" -c 16 --speck 80 --keep 30
           done
           pincher bench/pictures/badge.png -o out/badge-crisp.svg --crisp -c 8
+          for n in icon portrait; do
+            pincher "bench/pictures/$n.png" -o "out/$n-crisp.svg" --crisp -c 48
+          done
           node bench/seams.mjs --opaque out/*.svg
 
       - name: See-through stays see-through
@@ -67,7 +70,7 @@ jobs:
             pincher "$p" -o "out/clear/$n.svg"
             node bench/alpha.mjs "bench/pictures/clear/$n.rgba" "out/clear/$n.svg"
           done
-          for n in slot logo; do
+          for n in slot logo crab; do
             pincher "bench/pictures/clear/$n.png" -o "out/clear/$n-crisp.svg" --crisp
             node bench/alpha.mjs "bench/pictures/clear/$n.rgba" "out/clear/$n-crisp.svg"
           done

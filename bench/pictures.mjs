@@ -1,9 +1,9 @@
-// node bench/pictures.mjs folder : draws the test pictures from scratch.
-// Seeded maths only: no photographs, no fonts, nothing borrowed.
+// node bench/pictures.mjs folder : gets the test pictures ready.
+// Eleven are drawn here from seeded maths. Three are real ones, kept in `real`.
 // The ones in `clear` have see-through parts. They check outlines, and take no
 // part in the race.
-import { deflateSync, crc32 } from 'node:zlib'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { deflateSync, inflateSync, crc32 } from 'node:zlib'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 const out = process.argv[2] || 'pictures'
 mkdirSync(`${out}/clear`, { recursive: true })
 
@@ -30,6 +30,25 @@ function save(name, w, h, pixel) {
   writeFileSync(`${out}/${name}.rgba`, rgba)
   console.log(`${name}.png ${w}x${h}`)
 }
+
+// Reads one of the real pictures, and gives its size and the colour at a spot.
+// Each byte of a PNG is stored as the step from the bytes left, above, or both.
+function real(name) {
+  const b = readFileSync(new URL(`real/${name}.png`, import.meta.url)), w = b.readUInt32BE(16), h = b.readUInt32BE(20), many = b[25] === 6 ? 4 : 3, row = w * many, parts = []
+  if (b[24] !== 8 || (b[25] !== 2 && b[25] !== 6) || b[28]) throw new Error(`${name}.png is not a plain 8-bit colour PNG`)
+  for (let i = 8, n; i < b.length; i += 12 + n) { n = b.readUInt32BE(i); if (b.toString('latin1', i + 4, i + 8) === 'IDAT') parts.push(b.subarray(i + 8, i + 8 + n)) }
+  const raw = inflateSync(Buffer.concat(parts)), px = Buffer.alloc(row * h)
+  for (let y = 0; y < h; y++) for (let x = 0, how = raw[y * (row + 1)]; x < row; x++) {
+    const at = y * row + x, l = x < many ? 0 : px[at - many], u = y ? px[at - row] : 0, c = y && x >= many ? px[at - row - many] : 0
+    const p = l + u - c, dl = Math.abs(p - l), du = Math.abs(p - u), dc = Math.abs(p - c)
+    px[at] = raw[at + y + 1] + [0, l, u, (l + u) >> 1, dl <= du && dl <= dc ? l : du <= dc ? u : c][how]
+  }
+  return [w, h, (x, y) => px.subarray((y * w + x) * many, (y * w + x + 1) * many)]
+}
+
+// CRABHIVE's app icon as it ships, and a portrait full of fine hair.
+save('icon', ...real('icon'))
+save('portrait', ...real('portrait'))
 
 // Flat shapes with soft edges, as a logo would have.
 save('badge', 1200, 1200, (x, y) => {
@@ -90,7 +109,10 @@ save('stamp', 1200, 1200, (x, y) => {
   return ring || (leaf && !eye) || Math.hypot(x - 600, y - 520) < 55 ? [0, 0, 0] : [255, 255, 255]
 })
 
-// See-through pictures: a small square and its opposite, two shapes with a slot
+// CRABHIVE's crab with nothing behind it: 48 tiles, and gaps of a few pixels.
+save('clear/crab', ...real('crab'))
+
+// More see-through pictures: a small square and its opposite, two shapes with a slot
 // two pixels wide between them, nothing at all, and a logo with soft outlines.
 const none = [0, 0, 0, 0], brick = [200, 30, 30, 255], ocean = [30, 40, 200, 255]
 const middle = (x, y) => x >= 6 && x < 10 && y >= 6 && y < 10

@@ -5,19 +5,21 @@
 // what it cuts off, counts as a neighbour like any other. A line that one shape
 // walks out along and back again is a sliver with no width, and does not count.
 // No shape may run backwards: it would cancel out one that covers something.
-// Rounding may turn a sliver inside out, but never as much as a pixel of it.
+// A sliver may, where the curves on its two sides cross. That leaves no gap, so
+// it passes below one pixel of the picture, or thinner than a quarter of one.
 //   --opaque  the picture has no see-through pixels, so neither may the drawing
 import { readFileSync } from 'node:fs'
 const args = process.argv.slice(2), files = args.filter((a) => a !== '--opaque'), opaque = files.length < args.length
 if (!files.length || files.some((f) => f.startsWith('-'))) { console.error('usage: node bench/seams.mjs [--opaque] file.svg...'); process.exit(2) }
 let bad = 0
 for (const f of files) {
-  const svg = readFileSync(f, 'utf8'), [, w, h] = svg.match(/viewBox="0 0 (\d+) (\d+)"/).map(Number)
-  const edges = new Map(); let curves = 0, ten = 0, rim = 0, loose = 0, backwards = 0
+  const svg = readFileSync(f, 'utf8'), [, w, h] = svg.match(/viewBox="0 0 (\d+) (\d+)"/).map(Number), pixel = w / svg.match(/width="(\d+)"/)[1]
+  const edges = new Map(); let curves = 0, ten = 0, long = 0, rim = 0, loose = 0, backwards = 0
   let own
   const cross = (p, q) => p[0] * q[1] - q[0] * p[1]
   const walk = (a, c, d, b) => {
     const curve = c !== a || d !== b
+    long += Math.hypot(b[0] - a[0], b[1] - a[1])
     if (curve) { curves++; ten += 6 * cross(a, c) + 3 * cross(a, d) + cross(a, b) + 3 * cross(c, d) + 3 * cross(c, b) + 6 * cross(d, b) } else ten += 10 * cross(a, b)
     if (!curve && a[0] === b[0] && a[1] === b[1]) return
     const there = [a, c, d, b].join(' '), back = [b, d, c, a].join(' '), k = there < back ? there : back
@@ -28,7 +30,7 @@ for (const f of files) {
   }
   const outline = (path) => {
     let at = [0, 0]
-    const before = ten
+    const before = ten, start = long
     own = new Map()
     for (const sub of path.split('z').filter(Boolean)) {
       let first
@@ -43,7 +45,8 @@ for (const f of files) {
       walk(at, at, first, first)
       at = first
     }
-    if (ten < before - 2000) { backwards++; if (process.env.SHOW) console.log('backwards', (ten - before) / 2000, path.slice(0, 120)) }
+    const inside = (before - ten) / 20 / pixel ** 2, thick = inside / ((long - start) / 2 / pixel)
+    if (inside > 1 && thick > 0.25) { backwards++; if (process.env.SHOW) console.log('backwards', inside, thick, path.slice(0, 120)) }
     for (const [k, { way }] of own) {
       if (way === 0) continue
       const e = edges.get(k) || { way: 0, times: 0 }

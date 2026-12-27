@@ -53,7 +53,8 @@ const judge = (px, svg) => {
 }
 
 const part = env.PICTURE || env.TOOL, saved = `${out}/results.json`
-const rows = part && existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')).rows : []
+const kept = part && existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : { rows: [] }, rows = kept.rows.map((r) => ({ date: kept.date, ...r }))
+const date = new Date().toISOString().slice(0, 10)
 const names = readdirSync(dir).filter((n) => n.endsWith('.png')).map((n) => n.slice(0, -4))
 for (const name of names) {
   if (env.PICTURE && name !== env.PICTURE) continue
@@ -61,24 +62,24 @@ for (const name of names) {
   for (const [tool, go] of Object.entries(name === 'stamp' ? plain : tools)) {
     if (env.TOOL && tool !== env.TOOL) continue
     const file = `${out}/${name}-${tool.replace(/\W+/g, '-')}.svg`, t = (await go(png, file, px)).sort((a, b) => a - b), svg = readFileSync(file, 'utf8')
-    const row = { picture: name, size: `${px.width}x${px.height}`, tool, ms: t[t.length >> 1], fastest: t[0], slowest: t.at(-1), runs: t.length, ...judge(px, svg), kB: svg.length / 1000, shapes: (svg.match(/<path/g) || []).length }
+    const row = { date, picture: name, size: `${px.width}x${px.height}`, tool, ms: t[t.length >> 1], fastest: t[0], slowest: t.at(-1), runs: t.length, ...judge(px, svg), kB: svg.length / 1000, shapes: (svg.match(/<path/g) || []).length }
     if (name === 'stamp') row.timed = 'whole command'
     const old = rows.findIndex((r) => r.picture === name && r.tool === tool)
     if (old < 0) rows.push(row); else rows[old] = row
     console.log(`${name.padEnd(8)} ${tool.padEnd(24)} ${row.ms.toFixed(1).padStart(8)} ms (${t[0].toFixed(1)} to ${t.at(-1).toFixed(1)})  off by ${row.off.toFixed(2)}  unnoticeable ${row.same.toFixed(1)}%  ${row.kB.toFixed(0)} kB  ${row.shapes} shapes`)
   }
 }
-const machine = `${cpus()[0].model.trim()}, ${cpus().length} threads, Linux ${release()}`, date = new Date().toISOString().slice(0, 10)
+const machine = `${cpus()[0].model.trim()}, ${cpus().length} threads, Linux ${release()}`
 const order = [...Object.keys(tools), ...Object.keys(plain)]
 rows.sort((a, b) => names.indexOf(a.picture) - names.indexOf(b.picture) || order.indexOf(a.tool) - order.indexOf(b.tool))
 writeFileSync(saved, JSON.stringify({ machine, date, rows }, null, 1))
 
 // The same numbers as tables, for reading.
 const ms = (v) => (v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')), kB = (v) => (v < 1000 ? `${Math.round(v)} kB` : `${(v / 1000).toFixed(1)} MB`)
-let md = `# Results\n\n${date}, on ${machine}.\n`
+let md = `# Results\n\nOn ${machine}.\n`
 for (const p of new Set(rows.map((r) => r.picture))) {
   const own = rows.filter((r) => r.picture === p)
-  md += `\n## ${p}, ${own[0].size}${own[0].timed ? ` (${own[0].timed})` : ''}\n\n| Tool | Time, ms | Fastest to slowest | Runs | Colour error | Looks the same | File | Shapes |\n|---|--:|--:|--:|--:|--:|--:|--:|\n`
+  md += `\n## ${p}, ${own[0].size}${own[0].timed ? ` (${own[0].timed})` : ''}, ${[...new Set(own.map((r) => r.date))].join(' and ')}\n\n| Tool | Time, ms | Fastest to slowest | Runs | Colour error | Looks the same | File | Shapes |\n|---|--:|--:|--:|--:|--:|--:|--:|\n`
   for (const r of own) md += `| ${r.tool} | ${ms(r.ms)} | ${ms(r.fastest)} to ${ms(r.slowest)} | ${r.runs} | ${r.off.toFixed(2)} | ${r.same.toFixed(1)}% | ${kB(r.kB)} | ${r.shapes.toLocaleString('en-US')} |\n`
 }
 writeFileSync(`${out}/results.md`, md)

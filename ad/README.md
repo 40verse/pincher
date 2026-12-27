@@ -14,11 +14,11 @@ sh make.sh tall     # 1080x1920. Also: wide, loop, still
 
 It needs Pincher built in `../bin`, Blood 0.0.23, Node 22.2 or later, ffmpeg, and `FONT` set to a copy of `SourceCodePro-Regular.ttf`. The splash takes about 20 minutes on 12 threads, 5.2 GB of memory and 4.7 GB of space. A full cut then takes about 75 minutes, and 19 GB of space while it runs. Each cut works in a new folder of its own inside `FRAMES` and clears only that one away, so you can point `FRAMES` anywhere and make two cuts at once. For a quick look, `FINE=32 sh make.sh pour` gives a coarser splash in a few minutes, and `MANY=8` a grainy picture.
 
-The finished ad stars a portrait that is not in this repo. Set `PORTRAIT` to a picture of your own, about two parts wide to three high. Without it, the poster from the test pictures takes its place. `FROM` and `TO` pick the colour that changes in the recolor scene. The camera goes in on our portrait's eye, so for another picture set `EYE`, `IRIS`, `CHEEK` and `PARTS` in `show.blood`, and the same parts in `paint.mjs`.
+The star of the ad is `bench/real/portrait.png`. Set `PORTRAIT` to use a picture of your own, about two parts wide to three high. `FROM` and `TO` pick the colour that changes in the recolor scene. The camera goes in on our portrait's eye, so for another picture set `EYE`, `IRIS`, `CHEEK` and `PARTS` in `show.blood`, and the same parts in `paint.mjs`.
 
 ## The voice
 
-The finished ad is read by Kokoro, a free voice model that runs on your own computer, and its takes are not in the repo either. To use your own voice, record nine takes, name them `1` to `9`, and set `VOICE` to their folder. A phone in a quiet room is fine, and so is any format ffmpeg reads.
+The finished ad is read by Kokoro, a free voice model that runs on your own computer, and its takes are not in the repo. To use your own voice, record nine takes, name them `1` to `9`, and set `VOICE` to their folder. A phone in a quiet room is fine, and so is any format ffmpeg reads.
 
 ```sh
 VOICE=my-takes sh make.sh sound
@@ -32,8 +32,8 @@ VOICE=my-takes sh make.sh sound
 | 4 | Now let's vectorize this. | 18.05 s | 5.0 s |
 | 5 | Let's recolor it. | 23.05 s | 5.5 s |
 | 6 | Now I'm signing it in Blood. | 28.60 s | 6.8 s |
-| 7 | Pincher is thirty-one times faster than my original implementation. | 35.48 s | 4.3 s |
-| 8 | It can transform any image into SVG in milliseconds. | 39.80 s | 6.8 s |
+| 7 | Pincher is thirty-one times faster than my original implementation. | 35.48 s | 4.5 s |
+| 8 | Pincher converts any image into addressable SVG. | 39.95 s | 6.7 s |
 | 9 | Now available in open source. | 46.60 s | 2.4 s |
 
 The scenes are timed to an unhurried reading. In take 2, "Pincher" should come 2.2 seconds in, where the name lands. The marks are at the top of `voice.blood`, and the moments the words land on screen are at the top of `show.blood`.
@@ -92,7 +92,7 @@ node recolor.mjs in.svg out.svg '#f87911' '#a90c17'
 
 It is a small script for the ad, not a part of the `pincher` command. It wants both colours as `#` and six digits, and checks them before it writes anything. Black, white and greys change only where they match exactly.
 
-The finished film was made on 26 December 2026, when `--crisp` still gave some shapes a blend. The outlines are the same today, and the colours are now flat.
+The portrait in the film was traced on 26 December 2026, when `--crisp` still gave some shapes a blend. The outlines are the same today, and the colours are now flat.
 
 ## The numbers on screen
 

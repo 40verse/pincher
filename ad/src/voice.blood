@@ -4,7 +4,7 @@ namespace ad
 /// `from_`, and starts at its mark. All of them come out equally loud.
 fn speak(from_: str) -> Track needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Wrong } {
     let k = Track.new()
-    let marks: [f32; 10] = [CLAIM + 0.05, NAME + 0.05, WHY + 0.05, ASK + 0.05, TURN + 0.05, SIGN - 0.15, NUMBER - 1.02, ANY - 0.20, WHOLE + 0.60, END]
+    let marks: [f32; 10] = [CLAIM + 0.05, NAME + 0.05, WHY + 0.05, ASK + 0.05, TURN + 0.05, SIGN - 0.15, NUMBER - 1.02, ANY - 0.05, WHOLE + 0.60, END]
     for i in 0..9 {
         let name = "$from_/${i + 1}.wav"
         let x = level(take_in(std.sys.Fs.read(name)?, name)?)

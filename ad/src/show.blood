@@ -34,7 +34,7 @@ const SIGN: f32 = 28.75
 const RACE: f32 = 32.0
 const NUMBER: f32 = 36.5
 const ANY: f32 = 40.0
-const ROWS: [f32; 4] = [0.0, 0.5, 1.25, 2.5]
+const ROWS: [f32; 4] = [0.0, 0.94, 2.12, 2.90]
 const CRAB: f32 = 44.5
 const WHOLE: f32 = 46.0
 const END: f32 = 51.5
@@ -884,14 +884,14 @@ fn Reel.any(s: Reel, t: f32, wide: bool, mut st: Stage) {
         chips(mut st.props, e, 20 + i, hx, hy, BLACK)
     }
 
-    let rows: [str; 4] = ["TRANSFORM", "ANY IMAGE", "INTO SVG", "IN MILLISECONDS."]
+    let rows: [str; 4] = ["PINCHER CONVERTS", "ANY IMAGE INTO", "ADDRESSABLE", "SVG."]
     let w: f32 = 0.82
     let x: f32 = if wide { 0.485 } else { 0.0 }
     let gap: f32 = 0.034
     let y: f32 = if wide { 0.375 } else { -0.045 }
     for i in 0..4 {
         y = y - s.slab.tall * w / s.slab.width(rows[i])
-        line_in(mut st.props, s.slab, t, rows[i], x, y, w, 0.028, ANY + ROWS[i], if i == 3 { RED } else { BLACK })
+        line_in(mut st.props, s.slab, t, rows[i], x, y, w, if i == 3 { 0.028 } else { 0.019 }, ANY + ROWS[i], if i == 3 { RED } else { BLACK })
         y = y - gap
     }
 }

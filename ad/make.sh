@@ -13,7 +13,7 @@
 set -e
 cd "$(dirname "$0")"
 PINCHER="${PINCHER:-../bin/pincher}"
-PORTRAIT="${PORTRAIT:-../bench/pictures/poster.png}"
+PORTRAIT="${PORTRAIT:-../bench/real/portrait.png}"
 # The colour that turns into another one in the portrait, and what it turns into.
 FROM="${FROM:-#f87911}"
 TO="${TO:-#a90c17}"

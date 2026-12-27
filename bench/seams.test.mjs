@@ -43,3 +43,10 @@ test('a shape drawn twice is found, even when one copy runs backwards', () => {
   const inside = 'm120 20l20 0 0 20-20 0z', other = 'm120 20l0 20 20 0 0-20z'
   assert.match(check([back, left, right, shape('#778899', inside), shape('#778899', other)], '--opaque'), /BAD.*1 shapes backwards/)
 })
+
+test('a sliver may be inside out, but only a thin one', () => {
+  // The two sides of a strip cross: each neighbour reaches over the other.
+  const crossed = (by) => [back, shape('#112233', `m0 0l${100 + by} 0 0 100-${100 + by} 0z`), shape('#778899', `m100 0l0 100 ${by} 0 0-100z`), right]
+  assert.equal(check(crossed(2), '--opaque'), 'good')
+  assert.match(check(crossed(5), '--opaque'), /BAD.*1 shapes backwards/)
+})

@@ -25,7 +25,7 @@ Blood is new, so what you remember about it may be wrong. Its own guide for agen
 | `src/see.blood`, `sort.blood`, `clean.blood`, `pinch.blood`, `draw.blood` | one step each |
 | `src/crisp.blood` | what `--crisp` adds |
 | `src/pincher_tests.blood` | the tests |
-| `bench/` | the race against other tools, and the checks: `seams.mjs` for gaps, `alpha.mjs` for see-through outlines, `cli.sh` for the command |
+| `bench/` | the race against other tools, and the checks: `seams.mjs` for gaps, `alpha.mjs` for see-through outlines, `cli.sh` for the command. `real/` holds CRABHIVE's logo and a portrait, which are not under the MIT license |
 | `ad/` | the ad, a separate Blood program |
 
 ## Rules
