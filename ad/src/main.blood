@@ -49,22 +49,40 @@ fn open(art: str, stop: f32) -> (Lib, Reel) needs { std.sys.Fs } fails { std.sys
     let shapes = Vec.new<Shape>()
     let tall = read_font(std.sys.Fs.read("$art/letters-tall.svg")?, words(std.sys.Fs.read("$art/letters-tall.txt")?), mut shapes)
     let slab = read_font(std.sys.Fs.read("$art/letters-wide.svg")?, words(std.sys.Fs.read("$art/letters-wide.txt")?), mut shapes)
-    let back = take(mut shapes, read_svg(std.sys.Fs.read("$art/back.svg")?, 10000.0, 10000.0, 0.0001))
     let palm = take(mut shapes, read_svg(std.sys.Fs.read("$art/palm.svg")?, 10000.0, 10000.0, 0.0001))
     let finger = take(mut shapes, read_svg(std.sys.Fs.read("$art/finger.svg")?, 11800.0, 9912.0, 0.0001))
     let lin = Vec.new<f32>()
-    for i in 0..256 { lin.push(light(i.to_u8())) }
-    let raw = std.sys.Fs.read("$art/tiles.rgb")?
-    let tiles = Vec.with_capacity<V>(raw.len() / 3)
-    for i in 0..raw.len() / 3 { tiles.push(v(lin[raw[i * 3].to_u64()], lin[raw[i * 3 + 1].to_u64()], lin[raw[i * 3 + 2].to_u64()])) }
+    let flat = Vec.new<f32>()
+    for i in 0..256 {
+        lin.push(light(i.to_u8()))
+        flat.push(unbend(light(i.to_u8())))
+    }
+    // A round drop, turned the way every shape runs.
+    let drop = shapes.len().to_u32()
+    shapes.push(round(18))
+    shapes.push(round(72))
     let inks = Vec.new<V>()
     for s in shapes { inks.push(s.ink) }
     let sign = read_sign(words(std.sys.Fs.read("$art/sign.txt")?))
+    let crab = read_crab(words(std.sys.Fs.read("$art/crab.txt")?))
     let tex = Vec.new<Tex>()
-    tex.push(picture(std.sys.Fs.read("$art/paper-t.png")?)?)
-    tex.push(picture(std.sys.Fs.read("$art/valley-t.png")?)?)
-    tex.push(picture(std.sys.Fs.read("$art/valley-crabhive.jpg")?)?)
-    (Lib { shapes: move shapes, tex: move tex, lin: move lin, grit: make_grit() }, Reel { tall: move tall, slab: move slab, tiles: move tiles, back, palm, finger, inks: move inks, sign: move sign, stop })
+    for name in ["paper-t.png", "valley-t.png", "valley-crabhive.jpg", "portrait-crisp-t.png", "close-t.png", "iris-t.png", "badge.png", "badge-t.png", "ink.png", "ink-t.png", "glow.png", "glow-t.png", "portrait.png", "portrait-t.png", "portrait-red-t.png", "close-red-t.png", "iris-red-t.png"] {
+        tex.push(picture(std.sys.Fs.read("$art/$name")?)?)
+    }
+    let shapely = Vec.new<f32>()
+    for t in tex { shapely.push(t.w.to_f32() / t.h.to_f32()) }
+    (Lib { shapes: move shapes, tex: move tex, lin: move lin, flat: move flat, grit: make_grit() }, Reel { tall: move tall, slab: move slab, shapely: move shapely, drop, dew: drop + 1, crab: move crab, palm, finger, inks: move inks, sign: move sign, stop })
+}
+
+fn round(sides: u64) -> Shape {
+    let ball = Shape.new(ZERO)
+    for i in 0..sides {
+        let a = i.to_f32() * 6.283185 / sides.to_f32()
+        ball.point(std.f32.sin(a), std.f32.cos(a))
+    }
+    ball.close()
+    ball.finish()
+    ball
 }
 
 fn words(raw: [u8]) -> str { std.text.from_utf8_slice(raw) ?? "" }

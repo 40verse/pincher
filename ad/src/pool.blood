@@ -1,0 +1,194 @@
+namespace ad
+
+/// A drop of blood that lands on the wall, and what becomes of it.
+@derive(Copy)
+struct Blot {
+    x: f32,
+    y: f32,
+    r: f32,
+    /// When it lands.
+    t: f32,
+    /// How far it slides once it is down.
+    dx: f32,
+    dy: f32,
+    /// How far it runs down the wall.
+    run: f32,
+    /// The tile it turns into, or NONE.
+    tile: u32,
+}
+
+/// One tile of the crab: its middle, its four sides as (nx, ny, distance), and whether it is a dark one.
+@derive(Copy)
+struct Tile {
+    x: f32,
+    y: f32,
+    side: [V; 4],
+    dark: bool,
+}
+
+/// All the blood on the wall at one moment.
+struct Wet {
+    list: Vec<Blot>,
+    now: f32,
+    /// How sharply drops keep apart: low, and they flow into each other.
+    keep: f32,
+    /// How wide the round lip at the edge is.
+    lip: f32,
+    /// From 0, all one colour, to 1, light and dark tiles.
+    set: f32,
+    /// The size of the crab.
+    size: f32,
+}
+
+fn dry() -> Wet { Wet { list: [], now: 0.0, keep: 200.0, lip: 0.02, set: 0.0, size: 1.0 } }
+
+/// How far each spot on the wall is from the nearest blood: less than nothing inside it.
+struct Pool {
+    d: Vec<f32>,
+    tone: Vec<f32>,
+    on: bool,
+    lip: f32,
+    set: f32,
+}
+
+const POOL: u64 = 2600
+const POOL_K: f32 = 1181.8
+const POOL_HALF: f32 = 1.1
+const FAR: f32 = 1.0
+
+fn Pool.new() -> Pool { Pool { d: [], tone: [], on: false, lip: 0.02, set: 0.0 } }
+
+/// Lays the blood down as it is now. Each drop is a soft field, and the
+/// fields add up, so drops that touch pull into one.
+fn Pool.lay(mut p: Pool, tiles: [Tile], w: Wet) {
+    p.on = true
+    p.lip = w.lip
+    p.set = w.set
+    if p.d.is_empty() {
+        p.d = Vec.filled(POOL * POOL, 0.0)
+        p.tone = Vec.filled(POOL * POOL, 0.0)
+    } else {
+        wipe(mut p.d, 0.0)
+        wipe(mut p.tone, 0.0)
+    }
+    for i in 0..w.list.len() {
+        let b = w.list[i]
+        let age = w.now - b.t
+        if age <= 0.0 { continue }
+        let slid = smooth(age, 0.10, 0.45)
+        let cx = b.x + b.dx * slid
+        let cy = b.y + b.dy * slid
+        let r = b.r * (0.35 + 0.65 * (1.0 - std.f32.exp(age * -20.0)))
+        let become = if b.tile == NONE { 0.0 } else { smooth(age, 0.14, 0.50) }
+        let run = b.run * (1.0 - std.f32.exp(age * -1.6))
+        let tile = if b.tile == NONE { tiles[0] } else { tiles[b.tile.to_u64()] }
+        // Fingers thrown out by the landing. A drop that turns into a tile pulls them back in.
+        let fx: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let fy: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let fa: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for k in 0..6 {
+            let a = (k.to_f32() + 0.7 * chance(i, 200 + k)) * 1.0472
+            fx[k] = std.f32.cos(a)
+            fy[k] = std.f32.sin(a)
+            let c = chance(i, 210 + k)
+            fa[k] = (0.04 + 1.25 * c * c * c * chance(i, 220 + k)) * (1.0 - become) * std.f32.min(1.0, age * 14.0)
+        }
+        let edge = 7.0 / w.keep
+        let big = std.f32.max(r * 2.1, 0.06 * w.size) + edge
+        let x0 = past((cx - big + POOL_HALF) * POOL_K, POOL)
+        let x1 = past((cx + big + POOL_HALF) * POOL_K, POOL)
+        let y0 = past((cy - big - run + POOL_HALF) * POOL_K, POOL)
+        let y1 = past((cy + big + POOL_HALF) * POOL_K, POOL)
+        let dark = if tile.dark && b.tile != NONE { 1.0f32 } else { 0.0f32 }
+        for y in y0..y1 { for x in x0..x1 {
+            let px = (x.to_f32() + 0.5) / POOL_K - POOL_HALF - cx
+            let py = (y.to_f32() + 0.5) / POOL_K - POOL_HALF - cy
+            let d: f32 = 0.0
+            if become < 1.0 {
+                let long = std.f32.sqrt(px * px + py * py) + 1.0e-6
+                let grow: f32 = 1.0
+                for k in 0..6 {
+                    let c = (px * fx[k] + py * fy[k]) / long
+                    if c > 0.5 {
+                        c = c * c
+                        c = c * c
+                        c = c * c
+                        grow = grow + fa[k] * c * c
+                    }
+                }
+                d = long - r * grow
+                if run > 0.0 {
+                    // The run: thin at the top, a bead at the bottom.
+                    let u = std.f32.max(0.0, std.f32.min(1.0, (0.0 - py) / run))
+                    let ey = py + u * run
+                    let thin = r * (0.42 - 0.26 * u + 0.16 * u * u * u * u)
+                    d = std.f32.min(d, std.f32.sqrt(px * px + ey * ey) - thin)
+                }
+            }
+            if become > 0.0 {
+                let q: f32 = -1.0e9
+                for k in 0..4 { q = std.f32.max(q, px * tile.side[k].x + py * tile.side[k].y - tile.side[k].z * w.size) }
+                d = d * (1.0 - become) + q * become
+            }
+            if d > edge { continue }
+            let f = std.f32.exp(std.f32.min(40.0, d * (0.0 - w.keep)))
+            let at = y * POOL + x
+            p.d[at] = p.d[at] + f
+            p.tone[at] = p.tone[at] + f * dark
+        } }
+    }
+    for i in 0..p.d.len() {
+        let f = p.d[i]
+        if f > 0.0 {
+            p.tone[i] = p.tone[i] / f
+            p.d[i] = std.f32.ln(f) / (0.0 - w.keep)
+        } else { p.d[i] = FAR }
+    }
+}
+
+/// The distance to the blood at a place on the wall, the way that grows fastest, and the tone.
+@inline
+fn Pool.at(p: Pool, x: f32, y: f32) -> (V, f32) {
+    let u = (x + POOL_HALF) * POOL_K - 0.5
+    let w = (y + POOL_HALF) * POOL_K - 0.5
+    if !p.on || u < 2.0 || w < 2.0 || u > POOL.to_f32() - 4.0 || w > POOL.to_f32() - 4.0 { return (v(FAR, 0.0, 0.0), 0.0) }
+    let i = w.to_u64() * POOL + u.to_u64()
+    let fx = u - std.f32.floor(u)
+    let fy = w - std.f32.floor(w)
+    let a = p.d[i]
+    let b = p.d[i + 1]
+    let c = p.d[i + POOL]
+    let e = p.d[i + POOL + 1]
+    let d = (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (c * (1.0 - fx) + e * fx) * fy
+    let gx = ((b - a) * (1.0 - fy) + (e - c) * fy) * POOL_K
+    let gy = ((c - a) * (1.0 - fx) + (e - b) * fx) * POOL_K
+    (v(d, gx, gy), p.tone[i])
+}
+
+/// Reads the crab: a kind and four corners a line, in tenths, 532 wide and 307 high.
+fn read_crab(list: str) -> Vec<Tile> {
+    let out = Vec.new<Tile>()
+    for row in list.lines() {
+        let n = row.split(" ")
+        if n.len() < 9 { continue }
+        let x: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let y: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+        let mx: f32 = 0.0
+        let my: f32 = 0.0
+        for k in 0..4 {
+            x[k] = count(n[1 + k * 2]).to_f32() / 5320.0 - 0.5
+            y[k] = 0.2886 - count(n[2 + k * 2]).to_f32() / 5320.0
+            mx = mx + x[k] * 0.25
+            my = my + y[k] * 0.25
+        }
+        let t = Tile { x: mx, y: my, side: [ZERO, ZERO, ZERO, ZERO], dark: n[0] == "1" }
+        for k in 0..4 {
+            let q = (k + 1) & 3
+            let e = v(y[q] - y[k], x[k] - x[q], 0.0).unit()
+            let z = e.x * (x[k] - mx) + e.y * (y[k] - my)
+            t.side[k] = if z < 0.0 { v(0.0 - e.x, 0.0 - e.y, 0.0 - z) } else { v(e.x, e.y, z) }
+        }
+        out.push(t)
+    }
+    out
+}

@@ -198,6 +198,12 @@ const CARD: u32 = 2
 const PAPER: u32 = 3
 const GLOW: u32 = 4
 const DESK: u32 = 5
+/// A wall with the pool's blood on it.
+const WET: u32 = 6
+/// A picture with a second one soaking through it, ten places further on.
+const SOAK: u32 = 7
+/// A round drop of blood, for a circle.
+const DEW: u32 = 8
 
 /// One thing in the scene: a cut-out shape, or a block when `shape` is NONE.
 struct Prop {

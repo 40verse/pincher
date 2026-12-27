@@ -1,4 +1,4 @@
-// node art.mjs out : draws the ad's own artwork and alphabet as pictures, ready for Pincher to trace
+// node art.mjs out pictures portrait : draws the ad's own artwork and alphabet as pictures, ready for Pincher to trace
 import { mkdirSync, writeFileSync } from 'node:fs'
 const { default: sharp } = await import(process.env.SHARP || 'sharp')
 const out = process.argv[2] || 'art'
@@ -108,24 +108,9 @@ const finger = `
 <path fill="${bone}" d="M604 264L580 290L612 320ZM612 320L578 352L612 388ZM612 388L580 420L610 460Z"/>
 <path fill="${bone}" d="M538 100C560 106 580 114 600 124C592 138 580 148 566 154C558 134 548 116 538 100Z"/>
 <circle cx="654" cy="566" r="34" fill="${deep}"/><circle cx="650" cy="560" r="20" fill="${hot}"/>`
-let rays = ''
-for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2 + 0.07, b = a + Math.PI / 28; rays += `<path fill="${i % 2 ? '#a81027' : '#8a0c1f'}" d="M1000 1000L${1000 + 1700 * Math.cos(a)} ${1000 + 1700 * Math.sin(a)}L${1000 + 1700 * Math.cos(b)} ${1000 + 1700 * Math.sin(b)}Z"/>` }
 const at = (body) => `<g transform="translate(1000 960) scale(1.2) translate(-500 -540)">${body}</g>`
-const back = `<defs><radialGradient id="s" cx=".5" cy=".42" r=".62"><stop offset="0" stop-color="#fff3d8"/><stop offset=".6" stop-color="#f3d9a4"/><stop offset="1" stop-color="#e2a24a"/></radialGradient></defs>
-<rect width="2000" height="2000" fill="#180b0d"/>${rays}<circle cx="1000" cy="960" r="542" fill="#180b0d"/><circle cx="1000" cy="960" r="504" fill="url(#s)"/>`
-const PIVOT = [650, 566], OPEN = 34
-await png('back', 2000, 2000, back)
 await png('palm', 2000, 2000, at(palm))
 await png('finger', 2000, 2000, at(finger))
-// The same picture as big pixels, in 13 poses from open to shut.
-const n = 72, all = []
-for (let i = 0; i < 13; i++) {
-  const a = OPEN * (1 - i / 12), art = back + at(`<g transform="rotate(${a} ${PIVOT})">${finger}</g>${palm}`)
-  all.push(await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1440" viewBox="0 0 2000 2000">${art}</svg>`)).resize(n, n, { kernel: 'cubic' }).removeAlpha().raw().toBuffer())
-  if (i === 0 || i === 12) await png(`look-${i}`, 1000, 1000, art, '0 0 2000 2000')
-}
-writeFileSync(`${out}/tiles.rgb`, Buffer.concat(all))
-
 // The contract: the license this repo really carries, with a line to sign on.
 const words = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -156,3 +141,8 @@ for (const [i, d] of strokes.entries()) {
   })
 }
 writeFileSync(`${out}/sign.txt`, list)
+
+// CRABHIVE's crab: 48 tiles, the light ones first. Every drop of blood in the last scene becomes one of them.
+const light = '341.8 144.5 385.2 130.7 385.1 174.9 341.8 188.7|417.6 90.6 460.9 76.8 460.9 121.0 417.6 134.8|433.6 36.8 460.2 73.8 418.1 87.4 391.5 50.5|311.6 230.3 338.1 267.2 296.1 280.9 269.5 243.9|356.5 90.4 383.1 127.3 341.0 141.0 314.5 104.0|367.0 229.8 340.4 192.8 314.1 228.4 340.6 265.3|308.4 180.3 267.4 166.7 267.0 208.6 307.9 222.2|293.7 130.2 334.6 143.8 309.9 177.6 268.9 164.0|291.5 129.4 266.3 94.4 241.4 128.1 266.6 163.0|223.2 180.8 264.1 167.3 264.5 209.2 223.6 222.7|239.2 131.1 198.3 144.6 222.9 178.5 263.9 165.0|384.8 254.7 428.0 268.9 402.0 304.7 358.8 290.4|413.2 216.7 456.4 230.9 430.4 266.7 387.2 252.4|504.2 215.7 530.8 252.7 488.7 266.3 462.1 229.4|476.0 176.9 502.5 213.8 460.5 227.5 433.9 190.5|384.8 177.6 411.4 214.6 369.3 228.2 342.8 191.3|190.8 145.0 147.5 131.0 147.5 175.3 190.8 189.2|115.2 90.9 71.9 76.9 71.8 121.2 115.1 135.1|99.4 37.0 72.8 73.8 114.8 87.5 141.4 50.7|221.9 229.8 195.4 266.6 237.3 280.3 263.9 243.4|176.3 90.7 149.8 127.6 191.7 141.3 218.3 104.4|165.5 230.1 192.1 193.3 218.3 228.8 191.7 265.6|147.6 255.0 104.4 269.1 130.3 304.9 173.5 290.8|119.3 216.9 76.1 231.1 102.0 266.9 145.2 252.7|28.4 215.7 1.8 252.6 43.8 266.3 70.3 229.4|56.7 177.0 30.1 213.8 72.1 227.5 98.7 190.7|147.8 177.9 121.2 214.8 163.2 228.5 189.8 191.6'
+const shade = '414.8 91.4 388.0 128.7 388.2 174.7 415.1 137.4|344.7 37.1 388.2 51.8 415.0 89.2 371.3 74.7|434.1 35.3 392.4 15.8 347.3 24.5 388.9 44.2|355.0 86.9 311.4 72.5 267.7 86.5 311.3 101.0|311.1 226.5 267.5 212.1 223.7 226.1 267.4 240.6|338.7 143.1 311.9 180.4 312.1 226.4 339.0 189.1|267.3 89.5 310.9 104.1 337.6 141.5 293.9 127.0|387.0 176.5 430.6 191.1 457.3 228.5 413.6 214.0|461.4 307.3 505.0 292.7 531.7 255.3 488.0 269.8|387.0 174.3 430.6 160.0 474.3 173.9 430.7 188.5|118.0 91.6 144.7 129.0 144.4 174.9 117.6 137.6|188.3 37.5 144.7 52.0 117.8 89.4 161.5 75.0|101.9 35.3 143.6 16.2 188.6 25.1 146.9 44.5|177.8 87.3 221.5 73.1 265.2 87.3 221.5 101.6|194.0 143.5 220.7 180.9 220.4 226.8 193.6 189.5|265.5 90.1 221.9 104.6 195.0 141.9 238.8 127.5|218.2 1.6 209.1 37.6 222.9 72.1 232.1 36.0|315.1 1.6 324.2 37.6 310.4 72.1 301.2 36.0|145.6 176.8 102.0 191.3 75.1 228.6 118.9 214.3|70.9 307.5 27.4 292.8 0.8 255.3 44.4 269.9|145.7 174.6 102.1 160.2 58.3 174.0 101.9 188.7'
+writeFileSync(`${out}/crab.txt`, [light, shade].flatMap((list, kind) => list.split('|').map((q) => `${kind} ${q.split(' ').map((v) => Math.round(v * 10)).join(' ')}\n`)).join(''))

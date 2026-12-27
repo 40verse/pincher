@@ -44,6 +44,16 @@ struct Stage {
     flash: V,
     /// Ink on the paper, up to this moment.
     pen: f32,
+    /// Blood on the wall.
+    wet: Wet,
+    /// Where the portrait is: its middle, and how large. The next two are measured on it.
+    page: V,
+    /// The slit the pixels part along, and how far it is open to each side.
+    slit: V,
+    /// Where the second colours start to soak through, and how far they have come.
+    soak: V,
+    /// The drop itself while it stands there: how wide, and how high from 1 to 0.
+    bead: V,
 }
 
 struct Tex {
@@ -57,6 +67,8 @@ struct Lib {
     shapes: Vec<Shape>,
     tex: Vec<Tex>,
     lin: Vec<f32>,
+    /// The same, for pictures that must come out in their own colours.
+    flat: Vec<f32>,
     grit: Vec<f32>,
 }
 
@@ -71,6 +83,7 @@ struct Film {
     s: Scratch,
     sum: Vec<f32>,
     ink: Ink,
+    pool: Pool,
 }
 
 const SUNMAP: u64 = 1400
@@ -88,6 +101,7 @@ fn Film.new(w: u64, h: u64) -> Film {
         s: Scratch { x: [], y: [], low: [], top: [], rim: [] },
         sum: Vec.filled(w * h * 3, 0.0),
         ink: Ink.new(),
+        pool: Pool.new(),
     }
 }
 
@@ -156,6 +170,7 @@ fn Film.shoot(mut f: Film, lib: Lib, show: Reel, frame: u64, many: u64) -> Vec<u
     let wide = f.w > f.h
     let st = show.stage(t0, t0, wide)
     if st.pen > 0.0 { f.ink.lay(show.sign, st.pen) }
+    if !st.wet.list.is_empty() { f.pool.lay(show.crab, st.wet) }
     let grade = (st.bloom, st.gain, st.flash)
     for n in 0..many {
         // Half the frame's time with the shutter open, taken out of order.
@@ -283,17 +298,85 @@ fn Film.shade(mut f: Film, lib: Lib, s: Stage, cam: Lens, sun: Lens, sky: Lens, 
                 let sx = grit[c + 1] + grit[c2 + 1] * 1.6
                 let sy = grit[c + 2] + grit[c2 + 2] * 1.6
                 n = n.sub(prop.m.x.by(sx * bump)).sub(prop.m.y.by(sy * bump)).unit()
-                let tone = 1.0 + (grit[c] * 0.5 + grit[c2]) * (if mat.kind == WALL { 0.42 } else if mat.kind == DESK { 0.9 } else { 0.1 })
+                let tone = 1.0 + (grit[c] * 0.5 + grit[c2]) * (if mat.kind == WALL || mat.kind == WET { 0.42 } else if mat.kind == DESK { 0.9 } else { 0.1 })
                 ink = ink.by(std.f32.max(0.1, tone))
                 rough = std.f32.max(0.05, rough * (1.0 + grit[c2] * 0.7 + grit[c] * 0.35))
             }
-            if mat.kind == CARD && !front { ink = v(0.05, 0.035, 0.03) }
-            if front && (mat.kind == CARD || mat.kind == PAPER) {
+            if mat.kind == WET && front {
+                let (d, tone) = f.pool.at(lx, ly)
+                let lip = f.pool.lip
+                if d.x < 0.0 {
+                    // A round lip, then nearly flat, with a slow swell across it.
+                    let near = std.f32.max(0.0, 1.0 + d.x / lip)
+                    let rise = std.f32.min(2.6, near / std.f32.sqrt(1.0001 - near * near)) * 0.9
+                    let deep = std.f32.min(1.0, (0.0 - d.x) / lip)
+                    n = face.n.add(prop.m.x.by(d.y * rise + (n.x - face.n.x) * 0.12)).add(prop.m.y.by(d.z * rise + (n.y - face.n.y) * 0.12)).unit()
+                    ink = hex(0xb80f24).mix(hex(0x8a0819), deep * 0.7).mix(hex(0x40030c), tone * f.pool.set)
+                    rough = 0.12
+                    shine = 0.06
+                } else {
+                    // The wall darkens where it meets the blood.
+                    ink = ink.by(1.0 - 0.55 * std.f32.exp(d.x * -90.0))
+                }
+            }
+            if mat.kind == DEW && front {
+                let x = lx / prop.kx
+                let y = ly / prop.ky
+                let up = std.f32.min(1.0, std.f32.sqrt(x * x + y * y))
+                let lean = 0.62 * std.f32.min(2.4, up / std.f32.sqrt(1.02 - up * up)) / std.f32.max(up, 0.0001)
+                n = face.n.add(prop.m.x.by(x * lean)).add(prop.m.y.by(y * lean)).unit()
+                ink = hex(0xa30c20).mix(hex(0x4a0410), up * up)
+                rough = 0.09
+                shine = 0.06
+            }
+            if (mat.kind == CARD || mat.kind == SOAK) && !front { ink = v(0.05, 0.035, 0.03) }
+            if front && (mat.kind == CARD || mat.kind == PAPER || mat.kind == SOAK) {
                 let tex = lib.tex[mat.tex.to_u64()]
                 let tu = (lx / prop.hx * 0.5 + 0.5) * tex.w.to_f32()
                 let tv = (0.5 - ly / prop.hy * 0.5) * tex.h.to_f32()
-                let c = pick(tex, lib.lin, tu, tv, mat.kind == PAPER || tex.w > 200)
+                let c = if mat.kind == PAPER { pick(tex, lib.lin, tu, tv, true) } else { pick(tex, lib.flat, tu, tv, tex.w > 200) }
                 ink = c.times(mat.ink)
+                if mat.kind == SOAK {
+                    let q = v((p.x - s.page.x) / s.page.z, (p.y - s.page.y) / s.page.z, 0.0)
+                    let past_ = std.f32.abs((q.x - s.slit.x) * SLANT.x + (q.y - s.slit.y) * SLANT.y) - s.slit.z
+                    if past_ > 0.0 {
+                        let raw = lib.tex[RAW]
+                        let w = raw.w.to_f32()
+                        let h = raw.h.to_f32()
+                        ink = square(raw, lib.flat, (q.x * h / w * 0.5 + 0.5) * w, (0.5 - q.y * 0.5) * h, s.page.z * 1.3)
+                        // The cut edge of the pixels is white, like torn paper.
+                        if s.slit.z > 0.0 && past_ * s.page.z < 0.010 { ink = hex(0xf2e6cf) }
+                    } else if s.soak.z > 0.0 {
+                        let x = q.x - s.soak.x
+                        let y = q.y - s.soak.y
+                        let a = std.f32.atan2(y, x)
+                        let long = std.f32.sqrt(x * x + y * y)
+                        // Round at first. The further it runs, the more of an edge it has.
+                        let wild = std.f32.min(1.0, s.soak.z * 3.0)
+                        let far = long * (1.0 + wild * (0.09 * std.f32.sin(a * 2.0 + 0.7) + 0.07 * std.f32.sin(a * 5.0 + 2.6 * std.f32.sin(a + 0.4)) + 0.030 * std.f32.sin(a * 13.0 + 3.0 * std.f32.sin(a * 2.0)) + 0.012 * std.f32.sin(a * 31.0)))
+                        let on = smooth(s.soak.z - far, 0.0, 0.012)
+                        if on > 0.0 {
+                            let red = pick(lib.tex[mat.tex.to_u64() + 11], lib.flat, tu, tv, true)
+                            // Only what changes colour is wet, and it dries behind the edge.
+                            let much = std.f32.min(1.0, (std.f32.abs(red.x - ink.x) + std.f32.abs(red.y - ink.y)) * 4.0)
+                            let damp = much * std.f32.exp((far - s.soak.z) * 11.0)
+                            ink = ink.mix(red, on).by(1.0 - 0.45 * damp * on)
+                            rough = rough * (1.0 - 0.7 * damp)
+                            shine = shine + 0.03 * damp
+                        }
+                        if s.bead.y > 0.0 && long < s.bead.x {
+                            // A round back that catches the light, and a dark foot.
+                            let up = long / s.bead.x
+                            let soft = smooth(1.0 - up, 0.0, 0.05 + 0.95 * std.f32.max(0.0, 1.0 - s.bead.y * 1.9))
+                            let much = std.f32.min(1.0, s.bead.y * 2.4) * soft
+                            let lean = soft * s.bead.y * std.f32.min(2.4, up / std.f32.sqrt(1.02 - up * up)) / std.f32.max(long, 0.0001)
+                            n = face.n.add(prop.m.x.by(x * lean)).add(prop.m.y.by(y * lean)).unit()
+                            ink = ink.mix(hex(0xa30c20).mix(hex(0x4a0410), up * up), much)
+                            rough = rough + (0.09 - rough) * much
+                            shine = shine + (0.06 - shine) * much
+                        }
+                    }
+                }
                 if mat.kind == PAPER {
                     let wet = f.ink.at(tu, tv)
                     if wet.x > 0.05 {
@@ -357,6 +440,30 @@ fn Film.shade(mut f: Film, lib: Lib, s: Stage, cam: Lens, sun: Lens, sky: Lens, 
             f.sum[i * 3 + 2] = f.sum[i * 3 + 2] + lit.z
         }
     }
+}
+
+/// How bright a thing must be to come out of `develop` as bright as `m`.
+fn unbend(m: f32) -> f32 {
+    let to = std.f32.min(m, 0.85)
+    let a = 2.51 - 2.43 * to
+    let b = 0.59 * to - 0.03
+    (b + std.f32.sqrt(b * b + 0.56 * a * to)) / (2.0 * a)
+}
+
+/// Which picture is the portrait as it came, pixels and all.
+const RAW: u64 = 12
+
+/// Across the slit.
+const SLANT: V = V { x: 0.809, y: 0.588, z: 0.0 }
+
+/// A picture's colour at a point. The larger it is shown, the more its pixels are plain squares.
+fn square(t: Tex, lin: [f32], x: f32, y: f32, k: f32) -> V {
+    let hard = std.f32.max(1.0, k)
+    let u = std.f32.floor(x - 0.5)
+    let w = std.f32.floor(y - 0.5)
+    let fu = std.f32.clamp((x - 0.5 - u - 0.5) * hard + 0.5, 0.0, 1.0)
+    let fv = std.f32.clamp((y - 0.5 - w - 0.5) * hard + 0.5, 0.0, 1.0)
+    pick(t, lin, u + 0.5 + fu, w + 0.5 + fv, true)
 }
 
 /// A picture's colour at a point, smooth or in plain squares.
