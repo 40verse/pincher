@@ -1,9 +1,11 @@
 // node bench/pictures.mjs folder : draws the test pictures from scratch.
 // Seeded maths only: no photographs, no fonts, nothing borrowed.
+// The ones in `clear` have see-through parts. They check outlines, and take no
+// part in the race.
 import { deflateSync, crc32 } from 'node:zlib'
 import { mkdirSync, writeFileSync } from 'node:fs'
 const out = process.argv[2] || 'pictures'
-mkdirSync(out, { recursive: true })
+mkdirSync(`${out}/clear`, { recursive: true })
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
@@ -18,13 +20,13 @@ const cloud = (x, y, s, n = 5) => { let t = 0, a = 0.5; for (let k = 0; k < n; k
 const segment = (x, y, [ax, ay, bx, by]) => { const dx = bx - ax, dy = by - ay, t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)); return Math.hypot(x - ax - t * dx, y - ay - t * dy) }
 
 function save(name, w, h, pixel) {
-  const raw = Buffer.alloc((w * 3 + 1) * h)
+  const many = pixel(0, 0).length, raw = Buffer.alloc((w * many + 1) * h)
   for (let y = 0, q = 0; y < h; y++) { q++; for (let x = 0; x < w; x++) for (const c of pixel(x, y)) raw[q++] = clamp(Math.round(c), 0, 255) }
   const chunk = (type, data) => { const b = Buffer.concat([Buffer.from(type), data]), n = Buffer.alloc(4), c = Buffer.alloc(4); n.writeUInt32BE(data.length); c.writeUInt32BE(crc32(b)); return Buffer.concat([n, b, c]) }
-  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = many === 4 ? 6 : 2
   writeFileSync(`${out}/${name}.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw, { level: 6 })), chunk('IEND', Buffer.alloc(0))]))
   const rgba = Buffer.alloc(w * h * 4, 255)
-  for (let y = 0, q = 0; y < h; y++) { q++; for (let x = 0; x < w; x++, q += 3) raw.copy(rgba, (y * w + x) * 4, q, q + 3) }
+  for (let y = 0, q = 0; y < h; y++) { q++; for (let x = 0; x < w; x++, q += many) raw.copy(rgba, (y * w + x) * 4, q, q + many) }
   writeFileSync(`${out}/${name}.rgba`, rgba)
   console.log(`${name}.png ${w}x${h}`)
 }
@@ -86,4 +88,19 @@ save('stamp', 1200, 1200, (x, y) => {
   const d = Math.hypot(x - 600, y - 600), a = Math.atan2(y - 600, x - 600)
   const ring = d < 560 && d > 500 + 14 * Math.cos(a * 30), leaf = d < 470 && cloud(x / 120, y / 120, 31) > 0.5, eye = Math.hypot(x - 600, y - 520) < 90
   return ring || (leaf && !eye) || Math.hypot(x - 600, y - 520) < 55 ? [0, 0, 0] : [255, 255, 255]
+})
+
+// See-through pictures: a small square and its opposite, two shapes with a slot
+// two pixels wide between them, nothing at all, and a logo with soft outlines.
+const none = [0, 0, 0, 0], brick = [200, 30, 30, 255], ocean = [30, 40, 200, 255]
+const middle = (x, y) => x >= 6 && x < 10 && y >= 6 && y < 10
+save('clear/square', 16, 16, (x, y) => (middle(x, y) ? brick : none))
+save('clear/cutout', 16, 16, (x, y) => (middle(x, y) ? none : brick))
+save('clear/slot', 40, 40, (x) => (x < 19 ? brick : x < 21 ? none : ocean))
+save('clear/nothing', 16, 16, () => none)
+save('clear/logo', 600, 600, (x, y) => {
+  const d = Math.hypot(x - 300, y - 300), a = Math.atan2(y - 300, x - 300)
+  const ring = clamp(280 - d + 0.5) * clamp(d - 205 + 0.5), star = clamp(110 + 60 * Math.cos(a * 5) - d + 0.5)
+  const c = star > 0 ? mix([240, 176, 52], [27, 31, 46], clamp(48 - d + 0.5)) : mix([188, 24, 38], [27, 31, 46], clamp((x - y) * 0.7 + 0.5))
+  return [...c, 255 * Math.max(ring, star)]
 })

@@ -49,14 +49,32 @@ jobs:
       - name: Trace the test pictures, and look for gaps
         run: |
           node bench/pictures.mjs bench/pictures
-          mkdir out
+          node --test bench/seams.test.mjs
+          mkdir -p out/clear
           for p in bench/pictures/*.png; do
             n=$(basename "$p" .png)
             pincher "$p" -o "out/$n.svg"
             pincher "$p" -o "out/$n-small.svg" -c 16 --speck 80 --keep 30
           done
           pincher bench/pictures/badge.png -o out/badge-crisp.svg --crisp -c 8
-          node bench/seams.mjs out/*.svg
+          node bench/seams.mjs --opaque out/*.svg
+
+      - name: See-through stays see-through
+        run: |
+          npm install --prefix bench --ignore-scripts --no-audit --no-fund
+          for p in bench/pictures/clear/*.png; do
+            n=$(basename "$p" .png)
+            pincher "$p" -o "out/clear/$n.svg"
+            node bench/alpha.mjs "bench/pictures/clear/$n.rgba" "out/clear/$n.svg"
+          done
+          for n in slot logo; do
+            pincher "bench/pictures/clear/$n.png" -o "out/clear/$n-crisp.svg" --crisp
+            node bench/alpha.mjs "bench/pictures/clear/$n.rgba" "out/clear/$n-crisp.svg"
+          done
+          node bench/seams.mjs out/clear/*.svg
+
+      - name: The command never writes over the picture
+        run: sh bench/cli.sh
 
       - name: One thread draws the same bytes as all of them
         run: |
@@ -64,8 +82,10 @@ jobs:
             BLOOD_THREADS=1 pincher "$p" -o one.svg
             cmp one.svg "out/$(basename "$p" .png).svg"
           done
+          BLOOD_THREADS=1 pincher bench/pictures/clear/logo.png -o one.svg --crisp
+          cmp one.svg out/clear/logo-crisp.svg
 
       - name: The ad's code
         if: matrix.os == 'ubuntu-24.04'
         working-directory: ad
-        run: blood pkg fetch && blood check && blood lint
+        run: blood pkg fetch && blood check && blood lint && node --test recolor.test.mjs

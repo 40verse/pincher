@@ -4,13 +4,15 @@ const HELP: str = "pincher turns a picture into an SVG
 
   pincher photo.jpg [-o photo.svg] [options]
 
-  -c, --colours N   how many colours to sort into, 1 to 256 (default 64)
+  -c, --colours N   how many colours to sort into, 1 to 256 (default 64).
+                    With --crisp, the most colours the drawing may have
       --size N      long side to work at, in pixels (default 2000)
       --speck N     melt regions smaller than N pixels (default 6)
       --keep N      unless they stand out by N (default 8; 2.3 is just visible)
       --shapes N    most shapes to draw (default 150000)
-      --crisp       draw flat colours with one clean line at every edge: for
-                    drawings, logos and small pictures you will enlarge
+      --crisp       draw flat colours and no blends, with one clean line at
+                    every edge: for drawings, logos and small pictures you
+                    will enlarge
       --time        say how long each stage took
 "
 
@@ -57,6 +59,7 @@ fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails
             continue
         }
         if !a.starts_with("-") {
+            if from_ != "" { fail Wrong { why: "one picture at a time, not both $from_ and $a" } }
             from_ = a
             continue
         }
@@ -82,6 +85,7 @@ fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails
     let t = std.perf.now_ns()
     let raw = std.sys.Fs.read(from_)?
     let pic = open(raw, from_)?
+    if same(from_, to) { fail Wrong { why: "$to is the picture itself, so give the drawing another name" } }
     let opened = std.perf.now_ns() - t
     let d = trace(pic, o)
     t = std.perf.now_ns()
@@ -97,6 +101,21 @@ fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails
         std.sys.Stdio.eprintln("trace ${ms(all)}, open ${ms(opened)}, save ${ms(saved)}")
     }
     std.sys.Stdio.eprintln("$to: ${d.shapes} shapes, ${d.colours} colours, ${d.svg.len() / 1000} kB")
+}
+
+/// Whether two names lead to one file, whatever way they are spelled.
+fn same(a: str, b: str) -> bool needs { std.sys.Fs } {
+    try {
+        let p = std.sys.Fs.stat(std.sys.Fs.resolve(a)?)?
+        let q = std.sys.Fs.stat(std.sys.Fs.resolve(b)?)?
+        match (p.file_id(), q.file_id()) {
+            (.Some(x), .Some(y)) => x == y
+            _ => a == b
+        }
+    } catch {
+        // Nothing has the second name yet.
+        std.sys.IoError { .. } => a == b
+    }
 }
 
 fn ms(ns: u64) -> str { "${ns / 1000000}.${ns / 100000 % 10} ms" }

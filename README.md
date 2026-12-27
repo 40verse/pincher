@@ -24,7 +24,7 @@ Then give it a picture:
 pincher photo.jpg -o photo.svg
 ```
 
-PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links. Everything runs on your machine, and your picture is never uploaded.
+PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links. See-through parts stay see-through, right up to the edge. Everything runs on your machine, and your picture is never uploaded.
 
 **What you need**
 
@@ -49,12 +49,12 @@ PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links
 | Option | What it does | Default |
 |---|---|--:|
 | `-o FILE` | where to write the SVG | the picture's name plus `.svg` |
-| `-c N` | how many colours to sort into, 1 to 256 | 64 |
+| `-c N` | how many colours to sort into, 1 to 256. With `--crisp`, the most colours the drawing may have | 64 |
 | `--size N` | long side to work at, in pixels | 2000 |
 | `--speck N` | melt regions smaller than N pixels | 6 |
 | `--keep N` | unless they stand out by N (2.3 is just visible) | 8 |
-| `--shapes N` | most shapes to draw | 150000 |
-| `--crisp` | flat colours, and one clean line at every edge | off |
+| `--shapes N` | most shapes to draw. See-through parts are not shapes, and a shape with only those around it always stays | 150000 |
+| `--crisp` | flat colours and no blends, with one clean line at every edge | off |
 | `--time` | say how long each stage took | off |
 
 </details>
@@ -64,6 +64,8 @@ PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links
 <br>
 
 By default Pincher stays close to the picture, soft edges and grain included. Close up, those edges show as fine steps. `--crisp` is for drawings, logos and small pictures that you will enlarge. It enlarges a small picture up to four times first, gives every soft pixel to the side it belongs to, and smooths the outlines, so you can go right in.
+
+Every shape gets one flat colour, and the whole drawing never has more colours than `-c` says. So `--crisp -c 8` gives you a logo in at most eight.
 
 It leaves out grain and soft shading, and it takes longer: 1.6 seconds for a 613 by 896 portrait. For a photo, leave it off.
 
@@ -79,7 +81,7 @@ Every shape carries a plain hex colour, so you can edit the SVG in any text edit
 node ad/recolor.mjs in.svg out.svg '#f87911' '#a90c17'
 ```
 
-The first colour is the one to change. The second is what it becomes. The rest of the picture stays as it was.
+The first colour is the one to change. The second is what it becomes. The rest of the picture stays as it was. Black, white and greys have no family of shades, so one of those changes only where it matches exactly.
 
 </details>
 
@@ -133,6 +135,8 @@ Pincher grew out of that tool. It is a new version, written from scratch in Bloo
 ## How fast
 
 <img src="art/readme/faster.jpg" width="100%" alt="31 times faster than the original implementation">
+
+On our five test pictures, Pincher traced at least 31 times faster than our original vectorizer. That is on 12 threads, and it counts the tracing only.
 
 | Milliseconds, lower is better | Pincher, 12 threads | Pincher, 1 thread | vtracer, default | vtracer, finest | CRABHIVE's own |
 |---|--:|--:|--:|--:|--:|
@@ -206,7 +210,7 @@ sh bench/run.sh
 
 It draws the test pictures, runs every tool and writes the tables. It needs Node 22.2 or later, and Python 3 with pip. The full numbers, with the fastest and slowest runs, are in [bench/results.md](bench/results.md).
 
-They come from one machine, a Ryzen 9 5950X running Linux under Windows with 12 threads, on 26 December 2026. The pictures were drawn by our own script, so try yours too. CRABHIVE's tracer is not public, so you cannot rerun that column.
+They come from one machine, a Ryzen 9 5950X running Linux under Windows with 12 threads, on 26 December 2026. We ran it all again a day later, after the latest change to the tracing code. The drawings were identical, Pincher's times on 12 threads moved by about 3% at most, and it was 31.9 to 61.1 times faster than CRABHIVE's tracer. The pictures were drawn by our own script, so try yours too. CRABHIVE's tracer is not public, so you cannot rerun that column.
 
 </details>
 
@@ -222,16 +226,19 @@ The work is split the same way however many cores you have, so the same picture 
 
 ## What is tested
 
-- **No gaps.** `node bench/seams.mjs drawing.svg` proves that every edge is used once by each neighbour, and that the areas add up to exactly 100% of the picture.
+- **No gaps.** `node bench/seams.mjs drawing.svg` proves that every edge is used exactly once by each neighbour, and that the areas add up to exactly 100% of the picture, see-through parts included.
+- **Clean outlines.** `node bench/alpha.mjs` paints see-through drawings at their own size and four times larger, and compares the opacity with the picture's. Nothing may be painted outside the outline.
+- **Your picture is safe.** `sh bench/cli.sh` tries to make Pincher write over the picture it was given, by its own name, another path or a link. It refuses each time.
 - **Same bytes** on 1, 2 and 12 threads, ten runs each.
 - **Bad input.** Cut-off, damaged, empty, one-pixel and 52 megapixel files give a drawing or a clear message, never a crash or a hang.
-- **The tests are tested.** `blood test` runs them. Four rules were broken on purpose, one at a time, and each time a test failed.
+- **The tests are tested.** `blood test` runs them. The rules were broken on purpose, one at a time, and each time a test failed.
 
 ## When to use something else
 
 - **You need the smallest file.** Rich pictures at 96 colours can run to several megabytes. [vtracer](https://github.com/visioncortex/vtracer)'s default is usually smaller.
 - **Your picture is pure black and white.** Use [Potrace](https://potrace.sourceforge.net).
 - **You want a messy logo cleaned up.** Pincher draws what is in the picture, noise included.
+- **Your picture has soft shadows or glass over nothing.** Each pixel is either drawn or see-through, so half see-through parts turn solid or disappear.
 
 ## License
 

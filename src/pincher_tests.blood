@@ -94,14 +94,105 @@ test "one flat colour is one shape in that colour" { provide { std.tasks.PoolTas
 } }
 
 test "a see-through picture draws nothing" { provide { std.tasks.PoolTasks } {
-    let s = drawn(paint(20, 20, |_x, _y| { [255, 0, 0, 0] }), Options { })
-    assert !s.contains("<path")
+    let p = paint(20, 20, |_x, _y| { [255, 0, 0, 0] })
+    assert !drawn(p, Options { }).contains("<path")
+    assert trace(p, Options { }).shapes == 0
 } }
 
 test "see-through parts stay see-through" { provide { std.tasks.PoolTasks } {
     let s = drawn(paint(40, 40, |x, _y| { if x < 20 { [200, 30, 30, 255] } else { [0, 0, 0, 0] } }), Options { })
-    assert s.contains("fill=\"#c81e1e\"")
-    assert !s.contains("M0 0H")
+    assert s.contains("<path fill=\"#c81e1e\" stroke=")
+    // A backdrop is a fill with no border.
+    assert !s.contains("<path fill=\"#c81e1e\" d=")
+} }
+
+test "borders are cut off where the drawing ends" { provide { std.tasks.PoolTasks } {
+    // Two shapes with a see-through slot between them, two pixels wide.
+    let s = drawn(paint(40, 40, |x, _y| { if x < 19 { [200, 30, 30, 255] } else if x < 21 { [0, 0, 0, 0] } else { [30, 40, 200, 255] } }), Options { })
+    assert s.contains("<clipPath id=\"c\"><path clip-rule=\"evenodd\" d=\"M0 0H400V400H0zM0 0m190 0l20 0 0 400-20 0z\"/></clipPath>")
+    assert s.contains("<g clip-path=\"url(#c)\"")
+    // A picture that fills its frame has nothing to cut off.
+    assert !drawn(paint(40, 40, |x, _y| { if x < 20 { [200, 30, 30, 255] } else { [30, 40, 200, 255] } }), Options { }).contains("clip")
+} }
+
+test "opacity says where a soft outline runs, whatever colour is hidden under it" { provide { std.tasks.PoolTasks } {
+    for hidden in 0..2 {
+        let p = paint(40, 40, |x, _y| {
+            let under: u8 = (hidden * 255).to_u8()
+            if x < 20 { [200, 30, 30, 255] } else if x == 20 { [200, 30, 30, 191] } else { [under, under, under, 0] }
+        })
+        // Three quarters of the last pixel are drawn: from 210 at the frame
+        // the outline settles at 207, and goes back.
+        assert drawn(p, Options { }).contains("H0zM0 0m210 0l190 0 0 400-190 0c-7-66-3-134-3-200 0-66-4-134 3-200z")
+    }
+} }
+
+test "no colour hidden under a see-through pixel changes what is drawn" { provide { std.tasks.PoolTasks } {
+    // The last solid column is halfway to the colour hidden beyond it.
+    let p = paint(40, 40, |x, _y| { if x < 19 { [200, 200, 200, 255] } else if x == 19 { [90, 90, 90, 255] } else { [0, 0, 0, 0] } })
+    assert drawn(p, Options { }).contains("H0zM0 0m200 0l200 0 0 400-200 0z")
+} }
+
+/// A small square in the middle of a picture 16 pixels wide.
+fn inside(x: u64, y: u64) -> bool { x >= 6 && x < 10 && y >= 6 && y < 10 }
+
+test "a budget is for shapes that are drawn, and never erases one" { provide { std.tasks.PoolTasks } {
+    let one = Options { shapes: 1 }
+    let square = paint(16, 16, |x, y| { if inside(x, y) { [200, 30, 30, 255] } else { [0, 0, 0, 0] } })
+    assert trace(square, one).shapes == 1
+    assert drawn(square, one).contains("fill=\"#c81e1e\"")
+    // A patch on a square fits a budget of two: the ground is no shape.
+    let patch = paint(40, 40, |x, y| {
+        if x < 8 || x >= 32 || y < 8 || y >= 32 { [0, 0, 0, 0] } else if x >= 16 && x < 24 && y >= 16 && y < 24 { [255, 255, 255, 255] } else { [200, 30, 30, 255] }
+    })
+    assert trace(patch, Options { shapes: 2 }).shapes == 2
+    assert trace(patch, one).shapes == 1
+    // A small dot that stands out does not melt because of the ground either.
+    let dot = paint(40, 40, |x, y| {
+        if x < 8 || x >= 32 || y < 8 || y >= 32 { [0, 0, 0, 0] } else if x / 2 == 10 && y / 2 == 10 { [255, 255, 255, 255] } else { [200, 30, 30, 255] }
+    })
+    assert trace(dot, Options { shapes: 2 }).shapes == 2
+    // The other way round, the hole stays a hole.
+    let hole = paint(16, 16, |x, y| { if inside(x, y) { [0, 0, 0, 0] } else { [200, 30, 30, 255] } })
+    assert trace(hole, one).shapes == 1
+    assert drawn(hole, one).contains("H0zM0 0m")
+    // Four islands cannot join, so all four stay. Two colours in each do join.
+    let islands = paint(60, 60, |x, y| {
+        if x % 30 < 8 || x % 30 >= 22 || y % 30 < 8 || y % 30 >= 22 { [0, 0, 0, 0] } else if x % 30 < 15 { [200, 30, 30, 255] } else { [30, 40, 200, 255] }
+    })
+    assert trace(islands, Options { }).shapes == 8
+    assert trace(islands, one).shapes == 4
+    // No bar is high enough to melt a shape into nothing. The blue band here
+    // joins the red one and not the see-through part on its other side.
+    let melted = Options { speck: 1000, keep: 1.0e20 }
+    assert trace(square, melted).shapes == 1
+    let bands = paint(40, 40, |x, _y| { if x < 15 { [200, 30, 30, 255] } else if x < 20 { [30, 40, 200, 255] } else { [0, 0, 0, 0] } })
+    assert trace(bands, melted).shapes == 1
+    assert drawn(bands, melted).contains("H0zM0 0m200 0l200 0 0 400-200 0z")
+} }
+
+test "what is drawn never joins what is see-through" {
+    let pal = Palette { l: [50.0], a: [0.0], b: [0.0] }
+    let g = Groups { up: [0, 1], size: [1, 1], tone: [0, 1], first: [0, 1] }
+    g.merge(0, 1, 1000, HIGHEST, pal)
+    assert g.up[0] == 0 && g.up[1] == 1
+}
+
+test "a hard corner against see-through stays sharp, whatever colour is hidden there" { provide { std.tasks.PoolTasks } {
+    for hidden in 0..2 {
+        let p = paint(40, 40, |x, y| {
+            if x >= 10 && x < 30 && y >= 10 && y < 30 { [200, 30, 30, 255] } else if hidden == 0 { [0, 0, 0, 0] } else { [200, 30, 30, 0] }
+        })
+        assert drawn(p, Options { }).contains("d=\"m100 100l200 0 0 200-200 0z\"")
+    }
+} }
+
+test "a tight budget is quick on big areas" { provide { std.tasks.PoolTasks } {
+    // Two halves of half a million pixels. Looking back through a list for
+    // each of them takes half a minute.
+    let d = trace(paint(1000, 1000, |x, _y| { if x < 500 { [200, 30, 30, 255] } else { [30, 40, 200, 255] } }), Options { shapes: 1 })
+    assert d.shapes == 1
+    assert d.spent[2] < 5000000000
 } }
 
 test "the shapes cover every pixel exactly once" { provide { std.tasks.PoolTasks } {
@@ -244,6 +335,36 @@ test "crisp draws a soft ring as three clean shapes, at the size it came" { prov
     assert d.colours == 2
     let s = drawn(p, Options { crisp: true })
     assert s.contains("width=\"64\" height=\"64\" viewBox=\"0 0 2560 2560\"")
+} }
+
+test "crisp uses no more colours than it was given, and no blends" { provide { std.tasks.PoolTasks } {
+    let ramp = drawn(paint(200, 60, |x, _y| { [(40 + x).to_u8(), 60, 120, 255] }), Options { crisp: true, colours: 1 })
+    assert !ramp.contains("Gradient")
+    // Nine squares in two groups: within a group each is a little different.
+    let p = paint(90, 90, |x, y| {
+        let n = (x / 30 + y / 30 * 3).to_u8()
+        if x % 30 < 5 || x % 30 >= 25 || y % 30 < 5 || y % 30 >= 25 { [250, 250, 250, 255] } else if n % 2 == 0 { [180 + n, 20, 20, 255] } else { [20, 20, 150 + n, 255] }
+    })
+    let d = trace(p, Options { crisp: true, colours: 3 })
+    assert d.shapes == 10 && d.colours == 3
+    let have = Vec.new<str>()
+    for part in drawn(p, Options { crisp: true, colours: 3 }).split("fill=\"#") {
+        if part.starts_with("<svg") { continue }
+        let ink = part[0..6].clone()
+        if !have.contains(ink) { have.push(ink) }
+    }
+    assert have.len() == 3
+} }
+
+test "crisp gives a shape its own colour while there are colours left" { provide { std.tasks.PoolTasks } {
+    // Two oranges on white, close enough to be sorted as one.
+    let p = paint(120, 120, |x, y| {
+        if y < 20 || y >= 100 || x < 10 || x >= 110 || (x >= 60 && x < 80) { [250, 250, 250, 255] } else if x < 60 { [248, 121, 17, 255] } else { [240, 108, 24, 255] }
+    })
+    let many = drawn(p, Options { crisp: true, colours: 8 })
+    assert many.contains("fill=\"#f87911\"")
+    assert many.contains("fill=\"#f06c18\"")
+    assert trace(p, Options { crisp: true, colours: 2 }).colours == 2
 } }
 
 test "crisp keeps a thin line and drops the grain around it" { provide { std.tasks.PoolTasks } {

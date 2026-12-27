@@ -18,7 +18,9 @@ pub struct Options {
 
 pub struct Drawing {
     svg: std.bytes.Bytes,
+    /// Shapes drawn. See-through regions are not among them.
     shapes: u64,
+    /// How many of the colours asked for are in the drawing.
     colours: u64,
     /// Nanoseconds spent on each stage: see, sort, clean, pinch, write.
     spent: [u64; 5],
@@ -36,16 +38,35 @@ pub fn trace(source: Picture, o: Options) -> Drawing needs { std.tasks.Tasks } {
     let pal = pick(p, lab, std.num.clamp(o.colours, 1, 256))
     if o.crisp { pal = fewer(pal) }
     let tone = sort(p, lab, pal)
-    tone = if o.crisp { vote(melt(melt(calm(tone, p.w, p.h, pal), p.w, p.h, k, pal), p.w, p.h, k, pal), p.w, p.h) } else { sharpen(tone, p) }
+    tone = if o.crisp { vote(melt(melt(calm(tone, p.w, p.h, pal), p.w, p.h, k, pal), p.w, p.h, k, pal), p.w, p.h) } else { sharpen(tone, p, pal) }
     lap(mut spent, 1, mut t)
-    let r = cut(tone, p.w, p.h, pal, o.speck * k * k, o.keep, std.num.max(o.shapes, 1))
+    // No picture this can open has more pixels than that.
+    let r = cut(tone, p.w, p.h, pal, std.num.min(o.speck, 100000000) * k * k, std.f32.min(o.keep, HIGHEST), std.num.max(o.shapes, 1))
     lap(mut spent, 2, mut t)
     let mesh = pinch(p, r, pal, SMOOTH, if k > 1 { SOFT } else { 0 })
     lap(mut spent, 3, mut t)
-    let svg = write(p, r, mesh, pal, k)
+    let flat: Vec<u32> = []
+    let colours: u64 = 0
+    if o.crisp {
+        let (all, many) = inks(p, r, pal, std.num.clamp(o.colours, 1, 256))
+        flat = all
+        colours = many
+    } else {
+        let used: Vec<bool> = Vec.filled(pal.l.len() + 1, false)
+        for q in r.tone {
+            if !clear(q, pal) && !used[q.to_u64()] { colours = colours + 1 }
+            used[q.to_u64()] = true
+        }
+    }
+    let (svg, shapes) = write(p, r, mesh, pal, k, flat)
     lap(mut spent, 4, mut t)
-    Drawing { svg, shapes: r.len(), colours: pal.l.len(), spent }
+    // The clock stops when the text is ready. Held until here, the regions
+    // give their memory back after that.
+    free(move r)
+    Drawing { svg, shapes, colours, spent }
 }
+
+fn free(move _r: Regions) { }
 
 fn lap(mut spent: [u64; 5], i: u64, mut t: u64) {
     let now = std.perf.now_ns()
@@ -56,9 +77,19 @@ fn lap(mut spent: [u64; 5], i: u64, mut t: u64) {
 /// Shapes of this many pixels or more are painted with an undercoat.
 const BROAD: u64 = 60
 
-/// Writes the regions out, biggest first, in runs of about equal work. The
-/// picture is `k` times larger than the drawing should be.
-fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette, k: u64) -> std.bytes.Bytes needs { std.tasks.Tasks } {
+/// One run of regions, written out.
+struct Part {
+    ink: std.bytes.Bytes,
+    /// The outlines of the see-through ones.
+    clear: std.bytes.Bytes,
+    shapes: u64,
+}
+
+/// Writes the regions out, biggest first, in runs of about equal work, and
+/// says how many are drawn. The picture is `k` times larger than the drawing
+/// should be. Each region gets its colour from `flat`, or, when that is empty,
+/// the fill that suits it best.
+fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette, k: u64, flat: [u32]) -> (std.bytes.Bytes, u64) needs { std.tasks.Tasks } {
     let place: Vec<u32> = Vec.filled(r.of.len(), 0)
     for id in 0..r.len() {
         let a = r.from_[id].to_u64()
@@ -81,34 +112,60 @@ fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette, k: u64) -> std.bytes.
         }
     }
     let parts = std.tasks.par_map_dynamic(runs, 1, |run| {
-        let out = std.bytes.Bytes.with_capacity(65536)
+        let ink = std.bytes.Bytes.with_capacity(65536)
+        let holes = std.bytes.Bytes.new()
+        let shapes: u64 = 0
         let pen = Pen.new(if k > 1 { CURVE * LOOSE } else { CURVE })
         let patch = Patch { x: [], y: [], ink: [], t: [], mid: [0.0, 0.0, 0.0] }
         let d = std.bytes.Bytes.new()
         for id in run.0..run.1 {
-            if r.tone[id].to_u64() >= pal.l.len() { continue }
             let cells = r.cells[r.from_[id].to_u64()..r.from_[id + 1].to_u64()]
             d.clear()
             pen.outline(mesh, p.w, cells, place, mut d)
             if d.is_empty() { continue }
-            patch.load(p, r.of, cells, id.to_u32())
-            shape(mut out, id, d, pack(patch.mid), patch.fit())
+            if clear(r.tone[id], pal) {
+                holes.push_str("M0 0")
+                holes.push_bytes(d)
+                continue
+            }
+            shapes = shapes + 1
+            let mid: u32 = 0
+            let fill: Paint = .Flat
+            if flat.is_empty() {
+                patch.load(p, r.of, cells, id.to_u32())
+                mid = pack(patch.mid)
+                fill = patch.fit()
+            } else { mid = flat[id] }
+            shape(mut ink, id, d, mid, fill)
         }
-        out
+        Part { ink, clear: holes, shapes }
     })
+    let shapes: u64 = 0
+    for q in parts { shapes = shapes + q.shapes }
     // The biggest region's colour goes behind everything: where two soft
     // edges meet, nothing else may show through. A picture with see-through
-    // parts has no such backdrop.
+    // parts has no such backdrop, so there every shape is painted twice.
     let solid = true
-    for t in r.tone { if t.to_u64() >= pal.l.len() { solid = false } }
+    for t in r.tone { if clear(t, pal) { solid = false } }
+    if !solid { broad = parts.len() }
     let back = Patch { x: [], y: [], ink: [], t: [], mid: [0.0, 0.0, 0.0] }
     if solid && r.len() > 0 { back.load(p, r.of, r.cells[0..r.from_[1].to_u64()], 0) }
-    let size: u64 = 400
-    for q in parts { size = size + q.len() }
+    let size: u64 = 600
+    for q in parts { size = size + q.ink.len() + q.clear.len() }
     let svg = std.bytes.Bytes.with_capacity(size)
     let w = p.w
     let h = p.h
-    svg.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w / k}\" height=\"${h / k}\" viewBox=\"0 0 ${w * 10} ${h * 10}\">\n<g fill-rule=\"evenodd\" stroke-width=\"5\" stroke-linejoin=\"round\">\n")
+    svg.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w / k}\" height=\"${h / k}\" viewBox=\"0 0 ${w * 10} ${h * 10}\">\n")
+    // Borders reach past the shapes they belong to. This cuts them off where
+    // the drawing ends: everything but the see-through regions.
+    let cropped = !solid && shapes > 0
+    if cropped {
+        svg.push_str("<clipPath id=\"c\"><path clip-rule=\"evenodd\" d=\"M0 0H${w * 10}V${h * 10}H0z")
+        for q in parts { svg.push_bytes(q.clear) }
+        svg.push_str("\"/></clipPath>\n")
+    }
+    svg.push_str(if cropped { "<g clip-path=\"url(#c)\"" } else { "<g" })
+    svg.push_str(" fill-rule=\"evenodd\" stroke-width=\"5\" stroke-linejoin=\"round\">\n")
     if solid {
         svg.push_str("<path fill=\"#")
         svg.push_hex(pack(back.mid).to_u64(), 6, .Lower)
@@ -117,11 +174,11 @@ fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette, k: u64) -> std.bytes.
     // Big shapes are painted twice. The first time their borders are wide, so
     // wherever two of them meet, a neighbour's colour lies under the seam.
     svg.push_str("<defs><g id=\"b\">\n")
-    for i in 0..broad { svg.push_bytes(parts[i]) }
+    for i in 0..broad { svg.push_bytes(parts[i].ink) }
     svg.push_str("</g></defs>\n<use href=\"#b\" stroke-width=\"30\"/>\n<use href=\"#b\"/>\n")
-    for i in broad..parts.len() { svg.push_bytes(parts[i]) }
+    for i in broad..parts.len() { svg.push_bytes(parts[i].ink) }
     svg.push_str("</g>\n</svg>\n")
-    svg
+    (svg, shapes)
 }
 
 /// One region: its blend if it has one, then its outline. The thin stroke in

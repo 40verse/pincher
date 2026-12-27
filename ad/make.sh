@@ -23,28 +23,31 @@ MANY="${MANY:-32}"
 FRAMES="${FRAMES:-frames}"
 mkdir -p out
 
-# frames WIDE HIGH FIRST LAST [STOP] : every frame, JOBS programs side by side
+# frames WIDE HIGH FIRST LAST [STOP] : every frame, JOBS programs side by side.
+# They go in a new folder inside FRAMES, so nothing else there is touched and
+# two cuts can be made at once. Only that folder is removed when this ends.
 frames() {
-  rm -f "$FRAMES"/*.rgb
   mkdir -p "$FRAMES"
+  cut=$(mktemp -d "$FRAMES/cut.XXXXXX")
+  trap 'rm -rf "${cut:?}"' EXIT
+  trap 'exit 1' HUP INT TERM
   k=0
   while [ "$k" -lt "$JOBS" ]; do
-    nice -n 10 ./bin/ad art "$FRAMES" "$1" "$2" "$MANY" $(($3 + k)) "$4" "$JOBS" $5 2>/dev/null &
+    nice -n 10 ./bin/ad art "$cut" "$1" "$2" "$MANY" $(($3 + k)) "$4" "$JOBS" $5 2>/dev/null &
     k=$((k + 1))
   done
   wait
-  [ "$(ls "$FRAMES" | grep -c 'rgb$')" -eq $(($4 - $3)) ] || { echo "some frames are missing"; exit 1; }
+  [ "$(ls "$cut" | grep -c 'rgb$')" -eq $(($4 - $3)) ] || { echo "some frames are missing"; exit 1; }
 }
 
 # film WIDE HIGH FIRST LAST OUT [ffmpeg options] : joins the frames
 film() {
   size="$1x$2" n=$3 last=$4 to=$5
   shift 5
-  while [ "$n" -lt "$last" ]; do cat "$FRAMES/$n.rgb"; n=$((n + 1)); done |
+  while [ "$n" -lt "$last" ]; do cat "$cut/$n.rgb"; n=$((n + 1)); done |
     "$FFMPEG" -v error -y -f rawvideo -pix_fmt rgb24 -s "$size" -r 60 -i - "$@" \
       -vf scale=out_color_matrix=bt709:out_range=tv -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p \
       -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart "$to"
-  rm -f "$FRAMES"/*.rgb
   echo "$to"
 }
 
@@ -98,7 +101,7 @@ case "$1" in
   # The name, for link previews.
   still)
     MANY=256 JOBS=1 frames 1280 640 660 661
-    "$FFMPEG" -v error -y -f rawvideo -pix_fmt rgb24 -s 1280x640 -i "$FRAMES/660.rgb" -frames:v 1 out/pincher-still.png
+    "$FFMPEG" -v error -y -f rawvideo -pix_fmt rgb24 -s 1280x640 -i "$cut/660.rgb" -frames:v 1 out/pincher-still.png
     ;;
   *) sed -n '2,14p' "$0" ;;
 esac

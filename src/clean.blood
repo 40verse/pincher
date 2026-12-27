@@ -102,15 +102,27 @@ fn connect(tone: [u32], w: u64, h: u64, mut of: Vec<u32>) -> Groups needs { std.
     g
 }
 
-/// Sizes up regions `who` against their surroundings: the neighbouring tone
-/// each one touches most, and how different the two look.
+/// Whether a tone stands for see-through pixels. It comes after the colours.
+@inline
+fn clear(tone: u32, pal: Palette) -> bool { tone.to_u64() >= pal.l.len() }
+
+/// From this many pixels on, a region's pixels are marked off on a map.
+/// Looking back through a shorter list is quicker.
+const CROWD: u64 = 128
+
+/// Sizes up regions `who` against their surroundings: the neighbouring colour
+/// each one touches most, and how different the two look. See-through is not a
+/// colour, so nothing can melt into it.
 fn look(who: [u32], of: [u32], w: u64, h: u64, g: Groups, pal: Palette) -> Specks {
     let out = Specks { list: Vec.with_capacity(who.len()), near: Vec.with_capacity(who.len() * 3) }
     let cells = Vec.new<u32>()
     let near = Vec.new<u32>()
+    let map = Vec.new<bool>()
+    let votes: Vec<u32> = Vec.filled(pal.l.len() + 1, 0)
     for id in who {
         cells.clear()
         near.clear()
+        let big = false
         cells.push(g.first[id.to_u64()])
         let next: u64 = 0
         while next < cells.len() {
@@ -121,20 +133,36 @@ fn look(who: [u32], of: [u32], w: u64, h: u64, g: Groups, pal: Palette) -> Speck
                 if (d == 0 && x == 0) || (d == 1 && x == w - 1) || (d == 2 && i < w) || (d == 3 && i >= w * (h - 1)) { continue }
                 let j = if d == 0 { i - 1 } else if d == 1 { i + 1 } else if d == 2 { i - w } else { i + w }
                 let r = g.up[of[j].to_u64()]
-                if r != id { near.push(r) } else if !cells.contains(j.to_u32()) { cells.push(j.to_u32()) }
+                if r != id {
+                    near.push(r)
+                    continue
+                }
+                if !big && cells.len() >= CROWD {
+                    big = true
+                    if map.is_empty() { map = Vec.filled(of.len(), false) }
+                    for c in cells { map[c.to_u64()] = true }
+                }
+                if if big { map[j] } else { cells.contains(j.to_u32()) } { continue }
+                if big { map[j] = true }
+                cells.push(j.to_u32())
             }
         }
-        let into: u32 = 0
-        let most: u64 = 0
+        if big { for c in cells { map[c.to_u64()] = false } }
         for r in near {
             let t = g.tone[r.to_u64()]
-            let n: u64 = 0
-            for q in near { if g.tone[q.to_u64()] == t { n = n + 1 } }
+            if !clear(t, pal) { votes[t.to_u64()] = votes[t.to_u64()] + 1 }
+        }
+        let into: u32 = 0
+        let most: u32 = 0
+        for r in near {
+            let t = g.tone[r.to_u64()]
+            let n = votes[t.to_u64()]
             if n > most || (n == most && t < into) {
                 most = n
                 into = t
             }
         }
+        for r in near { votes[g.tone[r.to_u64()].to_u64()] = 0 }
         if most == 0 { continue }
         let start = out.near.len()
         for r in near { if g.tone[r.to_u64()] == into { out.near.push(r) } }
@@ -144,12 +172,18 @@ fn look(who: [u32], of: [u32], w: u64, h: u64, g: Groups, pal: Palette) -> Speck
     out
 }
 
+/// How far see-through is from any colour.
+const NEVER: f32 = 1.0e15
+
+/// The highest bar anyone can ask for.
+const HIGHEST: f32 = 1.0e9
+
 /// How different two tones look. See-through never blends into a colour.
 fn apart(pal: Palette, s: u32, t: u32) -> f32 {
     let i = s.to_u64()
     let j = t.to_u64()
     let k = pal.l.len()
-    if i >= k || j >= k { return 1000.0 }
+    if i >= k || j >= k { return NEVER }
     let l = pal.l[i] - pal.l[j]
     let a = pal.a[i] - pal.a[j]
     let b = pal.b[i] - pal.b[j]
@@ -157,7 +191,8 @@ fn apart(pal: Palette, s: u32, t: u32) -> f32 {
 }
 
 /// Joins regions `a` and `b`, and the bigger one keeps its tone. A speck may
-/// join a region, but it never bridges two that look different.
+/// join a region, but it never bridges two that look different. What is drawn
+/// and what is see-through never join: no bar is as high as `NEVER`.
 fn Groups.merge(mut g: Groups, a: u32, b: u32, min: u64, bar: f32, pal: Palette) {
     let p = find(mut g.up, 0, a)
     let q = find(mut g.up, 0, b)
@@ -180,17 +215,19 @@ fn Groups.merge(mut g: Groups, a: u32, b: u32, min: u64, bar: f32, pal: Palette)
 
 /// Cuts the picture into regions. Specks under `least` pixels melt into what
 /// surrounds them unless they stand out by more than `keep`: an eyelash stays,
-/// a speckle goes. When there are more than `most` regions, the bar rises to
-/// exactly the contrast that fits.
+/// a speckle goes. When there are more than `most` shapes to draw, the bar
+/// rises to exactly the contrast that fits. See-through regions are not drawn,
+/// so they do not count, and a shape with nothing but them around it stays.
 fn cut(tone: [u32], w: u64, h: u64, pal: Palette, least: u64, keep: f32, most: u64) -> Regions needs { std.tasks.Tasks } {
     let of: Vec<u32> = Vec.filled(w * h, 0)
     let g = connect(tone, w, h, mut of)
     let min = least
-    let left = g.up.len()
+    let left: u64 = 0
+    for t in g.tone { if !clear(t, pal) { left = left + 1 } }
     let bar = keep
     for pass in 0..40 {
         let small = Vec.new<u32>()
-        for i in 0..g.up.len() { if g.up[i].to_u64() == i && g.size[i].to_u64() < min { small.push(i.to_u32()) } }
+        for i in 0..g.up.len() { if g.up[i].to_u64() == i && g.size[i].to_u64() < min && !clear(g.tone[i], pal) { small.push(i.to_u32()) } }
         let jobs = Vec.new<u64>()
         for j in 0..(small.len() + 2047) / 2048 { jobs.push(j * 2048) }
         let found = std.tasks.par_map_dynamic(jobs, 1, |j| { look(small[j..std.num.min(j + 2048, small.len())], of, w, h, g, pal) })
@@ -206,21 +243,28 @@ fn cut(tone: [u32], w: u64, h: u64, pal: Palette, least: u64, keep: f32, most: u
         for f in found { for s in f.list { if s.gap <= bar {
             for r in f.near[s.from_.to_u64()..s.to.to_u64()] { g.merge(s.who, r, min, bar, pal) }
         } } }
+        let before = left
         left = 0
         for i in 0..g.up.len() {
             g.up[i] = find(mut g.up, 0, i.to_u32())
-            if g.up[i].to_u64() == i { left = left + 1 }
+            if g.up[i].to_u64() == i && !clear(g.tone[i], pal) { left = left + 1 }
         }
         if left <= most && pass > 0 { break }
-        if short { min = min * 2 }
+        // Every shape had its chance and none could join another.
+        if left == before && small.len() == before { break }
+        if short { min = std.num.min(min * 2, of.len() + 1) }
     }
-    rank(move of, g, left)
+    rank(move of, g)
 }
 
 /// Renumbers the regions biggest first and gathers each one's pixels.
-fn rank(move of: Vec<u32>, g: Groups, left: u64) -> Regions needs { std.tasks.Tasks } {
+fn rank(move of: Vec<u32>, g: Groups) -> Regions needs { std.tasks.Tasks } {
     let big: u64 = 0
-    for i in 0..g.up.len() { if g.up[i].to_u64() == i { big = std.num.max(big, g.size[i].to_u64()) } }
+    let left: u64 = 0
+    for i in 0..g.up.len() { if g.up[i].to_u64() == i {
+        big = std.num.max(big, g.size[i].to_u64())
+        left = left + 1
+    } }
     let slot: Vec<u32> = Vec.filled(big + 2, 0)
     for i in 0..g.up.len() { if g.up[i].to_u64() == i {
         let s = big - g.size[i].to_u64() + 1

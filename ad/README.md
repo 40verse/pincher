@@ -12,7 +12,7 @@ sh make.sh sound    # write the soundtrack, whole and in parts
 sh make.sh tall     # 1080x1920. Also: wide, loop, still
 ```
 
-It needs Pincher built in `../bin`, Blood 0.0.23, Node 22.2 or later, ffmpeg, and `FONT` set to a copy of `SourceCodePro-Regular.ttf`. The splash takes about 20 minutes on 12 threads, 5.2 GB of memory and 4.7 GB of space. A full cut then takes about 75 minutes, and 19 GB of space while it runs. For a quick look, `FINE=32 sh make.sh pour` gives a coarser splash in a few minutes, and `MANY=8` a grainy picture.
+It needs Pincher built in `../bin`, Blood 0.0.23, Node 22.2 or later, ffmpeg, and `FONT` set to a copy of `SourceCodePro-Regular.ttf`. The splash takes about 20 minutes on 12 threads, 5.2 GB of memory and 4.7 GB of space. A full cut then takes about 75 minutes, and 19 GB of space while it runs. Each cut works in a new folder of its own inside `FRAMES` and clears only that one away, so you can point `FRAMES` anywhere and make two cuts at once. For a quick look, `FINE=32 sh make.sh pour` gives a coarser splash in a few minutes, and `MANY=8` a grainy picture.
 
 The finished ad stars a portrait that is not in this repo. Set `PORTRAIT` to a picture of your own, about two parts wide to three high. Without it, the poster from the test pictures takes its place. `FROM` and `TO` pick the colour that changes in the recolor scene. The camera goes in on our portrait's eye, so for another picture set `EYE`, `IRIS`, `CHEEK` and `PARTS` in `show.blood`, and the same parts in `paint.mjs`.
 
@@ -82,15 +82,17 @@ The portrait first appears as the PNG it is, 613 by 896 pixels, and the camera g
 pincher portrait.png -o portrait-crisp.svg --crisp -c 48
 ```
 
-That is 6,728 shapes, made straight from the PNG in 1.6 seconds. Nothing was touched up. The camera then goes closer than it did on the PNG. `paint.mjs` paints the eye again from the same SVG at each distance, because the renderer works with painted pictures and an SVG can be painted at any size.
+That is 6,272 shapes in 48 flat colours, made straight from the PNG in 1.6 seconds. Nothing was touched up. The camera then goes closer than it did on the PNG. `paint.mjs` paints the eye again from the same SVG at each distance, because the renderer works with painted pictures and an SVG can be painted at any size.
 
-The red one is the same SVG with its orange fills changed. No outline moves and no point is added: 9,477 of 12,545 colour values change. The green of the eye is not in the orange family, so it stays. Compared pixel by pixel before and after, no green pixel moves by more than 4 steps out of 255.
+The red one is the same SVG with its orange fills changed. No outline moves and no point is added: 9,136 of 12,545 colour values change. The green of the eye is not in the orange family, so it stays. Compared pixel by pixel before and after, no green pixel changes at all.
 
 ```sh
 node recolor.mjs in.svg out.svg '#f87911' '#a90c17'
 ```
 
-It is a small script for the ad, not a part of the `pincher` command.
+It is a small script for the ad, not a part of the `pincher` command. It wants both colours as `#` and six digits, and checks them before it writes anything. Black, white and greys change only where they match exactly.
+
+The finished film was made on 26 December 2026, when `--crisp` still gave some shapes a blend. The outlines are the same today, and the colours are now flat.
 
 ## The numbers on screen
 

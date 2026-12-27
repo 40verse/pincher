@@ -151,6 +151,60 @@ fn fewer(move pal: Palette) -> Palette {
     pal
 }
 
+/// Shapes closer in colour than this get the same one. It is just visible.
+const SAME: f32 = 2.3
+
+/// Picks one solid colour for every shape, `most` different ones at most, and
+/// says how many there are. The first is the biggest shape's own. Each one
+/// after that is the colour of the shape that loses most without it: a wide
+/// one that is a little off, or a small one that is far off.
+fn inks(p: Picture, r: Regions, pal: Palette, most: u64) -> (Vec<u32>, u64) needs { std.tasks.Tasks } {
+    let n = r.len()
+    let px: Vec<u8> = Vec.filled(n * 4, 0)
+    std.tasks.par_for_chunks_mut(mut px, 256, |c, mut o| {
+        let patch = Patch { x: [], y: [], ink: [], t: [], mid: [0.0, 0.0, 0.0] }
+        for q in 0..o.len() / 4 {
+            let id = c * 64 + q
+            if clear(r.tone[id], pal) { continue }
+            patch.load(p, r.of, r.cells[r.from_[id].to_u64()..r.from_[id + 1].to_u64()], id.to_u32())
+            let ink = pack(patch.mid)
+            for b in 0..3 { o[q * 4 + b] = ((ink >> (16 - b * 8).to_u8()) & 255).to_u8() }
+        }
+    })
+    let own = Picture { w: n, h: 1, px }
+    let lab = to_lab(own)
+    let miss: Vec<f32> = Vec.filled(n, 1.0e9)
+    for id in 0..n { if clear(r.tone[id], pal) { miss[id] = 0.0 } }
+    let flat: Vec<u32> = Vec.filled(n, 0)
+    let many: u64 = 0
+    while many < most {
+        let who = n
+        let loss: f32 = 0.0
+        for id in 0..n {
+            let l = miss[id] * (r.from_[id + 1] - r.from_[id]).to_f32()
+            if miss[id] >= SAME * SAME && l > loss {
+                loss = l
+                who = id
+            }
+        }
+        if who == n { break }
+        many = many + 1
+        let ink = (own.px[who * 4].to_u32() << 16) | (own.px[who * 4 + 1].to_u32() << 8) | own.px[who * 4 + 2].to_u32()
+        for id in 0..n {
+            let sum: f32 = 0.0
+            for c in 0..3 {
+                let d = lab[c * n + id] - lab[c * n + who]
+                sum = sum + d * d
+            }
+            if sum < miss[id] {
+                miss[id] = sum
+                flat[id] = ink
+            }
+        }
+    }
+    (flat, many)
+}
+
 /// How far a pixel's colour may drift when it joins what surrounds it. At
 /// this distance a neighbour needs 1.6 times the pixels; at three times it, 90.
 const DRIFT: f32 = 24.0

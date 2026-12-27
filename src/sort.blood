@@ -178,8 +178,9 @@ fn sort(p: Picture, lab: [f32], pal: Palette) -> Vec<u32> needs { std.tasks.Task
 
 /// A soft edge is a mix of the colours either side of it, not a colour of its
 /// own. Gives each such pixel to the side it is closer to, so an edge is one
-/// line instead of a stack of slivers.
-fn sharpen(tone: [u32], p: Picture) -> Vec<u32> needs { std.tasks.Tasks } {
+/// line instead of a stack of slivers. Opacity alone decides what is drawn, so
+/// no pixel appears or vanishes here.
+fn sharpen(tone: [u32], p: Picture, pal: Palette) -> Vec<u32> needs { std.tasks.Tasks } {
     let w = p.w
     let out: Vec<u32> = Vec.filled(tone.len(), 0)
     std.tasks.par_for_chunks_mut(mut out, w, |y, mut o| { for x in 0..w {
@@ -206,8 +207,10 @@ fn sharpen(tone: [u32], p: Picture) -> Vec<u32> needs { std.tasks.Tasks } {
             let u = gap(p, i, a)
             let t = (u - gap(p, i, b) + c) / (2.0 * c)
             if t <= 0.0 || t >= 1.0 || u - t * t * c > c * 0.003 { continue }
+            let side = tone[if t < 0.5 { a } else { b }]
+            if clear(side, pal) != clear(tone[i], pal) { continue }
             most = c
-            o[x] = tone[if t < 0.5 { a } else { b }]
+            o[x] = side
         }
     } })
     out
