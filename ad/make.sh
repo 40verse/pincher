@@ -2,12 +2,12 @@
 # Makes the ad. Run the steps in this order:
 #   sh make.sh art     draws the artwork, and Pincher traces it
 #   sh make.sh build   builds the renderer
-#   sh make.sh sound   writes the soundtrack, and puts VOICE on it if you set one
+#   sh make.sh sound   writes the soundtrack, and speaks VOICE over it if you set one
 #   sh make.sh tall    1080x1920, or: wide, loop, still
 #
 # Needs Pincher built in ../bin, Blood 0.0.23, Node 22.2 or later, ffmpeg, and
 # FONT set to a copy of SourceCodePro-Regular.ttf for the license page.
-# A full cut is 1,950 frames: about 30 minutes on 12 threads, and 12 GB in
+# A full cut is 2,850 frames: about 50 minutes on 12 threads, and 18 GB in
 # FRAMES while it runs. MANY=8 is a quick look, MANY=32 is the real thing.
 set -e
 cd "$(dirname "$0")"
@@ -76,21 +76,23 @@ case "$1" in
     BLOOD_CPU=native blood build ad.main -o bin/ad --opt 3
     ;;
   sound)
-    ./bin/ad sound out
-    # The music steps back while the voice speaks. The voice file starts with the film.
+    # VOICE is a folder with takes 1 to 9, in any format ffmpeg reads.
     if [ -n "$VOICE" ]; then
-      "$FFMPEG" -v error -y -i out/pincher-sound.wav -i "$VOICE" -filter_complex "$(cat voice.txt)" -map '[out]' -ar 48000 -c:a pcm_s16le out/pincher-mix.wav
-      mv out/pincher-mix.wav out/pincher-sound.wav
+      mkdir -p out/voice
+      for n in 1 2 3 4 5 6 7 8 9; do "$FFMPEG" -v error -y -i "$VOICE/$n".* -ac 1 -c:a pcm_s16le "out/voice/$n.wav"; done
+      ./bin/ad sound out out/voice
+    else
+      ./bin/ad sound out
     fi
     ;;
-  tall) frames 1080 1920 0 1950 && film 1080 1920 0 1950 out/pincher-tall.mp4 -i out/pincher-sound.wav $AAC -shortest ;;
-  wide) frames 1920 1080 0 1950 && film 1920 1080 0 1950 out/pincher-wide.mp4 -i out/pincher-sound.wav $AAC -shortest ;;
+  tall) frames 1080 1920 0 2850 && film 1080 1920 0 2850 out/pincher-tall.mp4 -i out/pincher-sound.wav $AAC -shortest ;;
+  wide) frames 1920 1080 0 2850 && film 1920 1080 0 2850 out/pincher-wide.mp4 -i out/pincher-sound.wav $AAC -shortest ;;
   # Six silent seconds: the license, the pen, and the signature held still.
-  loop) frames 1280 720 990 1350 1164 && film 1280 720 990 1350 out/pincher-loop.mp4 ;;
+  loop) frames 1280 720 1560 1920 1794 && film 1280 720 1560 1920 out/pincher-loop.mp4 ;;
   # The name, for link previews.
   still)
-    MANY=256 JOBS=1 frames 1280 640 264 265
-    "$FFMPEG" -v error -y -f rawvideo -pix_fmt rgb24 -s 1280x640 -i "$FRAMES/264.rgb" -frames:v 1 out/pincher-still.png
+    MANY=256 JOBS=1 frames 1280 640 540 541
+    "$FFMPEG" -v error -y -f rawvideo -pix_fmt rgb24 -s 1280x640 -i "$FRAMES/540.rgb" -frames:v 1 out/pincher-still.png
     ;;
   *) sed -n '2,12p' "$0" ;;
 esac

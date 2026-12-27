@@ -38,9 +38,11 @@ struct Wet {
     set: f32,
     /// The size of the crab.
     size: f32,
+    /// From 0 to 1: brighter, for blood on black.
+    vivid: f32,
 }
 
-fn dry() -> Wet { Wet { list: [], now: 0.0, keep: 200.0, lip: 0.02, set: 0.0, size: 1.0 } }
+fn dry() -> Wet { Wet { list: [], now: 0.0, keep: 200.0, lip: 0.02, set: 0.0, size: 1.0, vivid: 0.0 } }
 
 /// How far each spot on the wall is from the nearest blood: less than nothing inside it.
 struct Pool {
@@ -49,6 +51,7 @@ struct Pool {
     on: bool,
     lip: f32,
     set: f32,
+    vivid: f32,
 }
 
 const POOL: u64 = 2600
@@ -56,7 +59,7 @@ const POOL_K: f32 = 1181.8
 const POOL_HALF: f32 = 1.1
 const FAR: f32 = 1.0
 
-fn Pool.new() -> Pool { Pool { d: [], tone: [], on: false, lip: 0.02, set: 0.0 } }
+fn Pool.new() -> Pool { Pool { d: [], tone: [], on: false, lip: 0.02, set: 0.0, vivid: 0.0 } }
 
 /// Lays the blood down as it is now. Each drop is a soft field, and the
 /// fields add up, so drops that touch pull into one.
@@ -64,6 +67,7 @@ fn Pool.lay(mut p: Pool, tiles: [Tile], w: Wet) {
     p.on = true
     p.lip = w.lip
     p.set = w.set
+    p.vivid = w.vivid
     if p.d.is_empty() {
         p.d = Vec.filled(POOL * POOL, 0.0)
         p.tone = Vec.filled(POOL * POOL, 0.0)

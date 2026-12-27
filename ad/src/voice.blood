@@ -1,0 +1,132 @@
+namespace ad
+
+/// The voice, on a layer of its own. Each line is one take, 1.wav to 9.wav in
+/// `from_`, and starts at its mark. All of them come out equally loud.
+fn speak(from_: str) -> Track needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Wrong } {
+    let k = Track.new()
+    let marks: [f32; 10] = [CLAIM + 0.05, NAME + 0.05, WHY + 0.05, ASK + 0.05, TURN + 0.05, SIGN - 0.15, NUMBER - 1.02, ANY - 0.20, WHOLE + 0.60, END]
+    for i in 0..9 {
+        let name = "$from_/${i + 1}.wav"
+        let x = level(take_in(std.sys.Fs.read(name)?, name)?)
+        let end = marks[i] + x.len().to_f32() / RATE
+        if end > marks[i + 1] { std.sys.Stdio.eprintln("$name runs ${((end - marks[i + 1]) * 1000.0).to_u64()} ms into the next line") }
+        let s = at_sample(marks[i])
+        for j in 0..x.len() { k.put(s + j, x[j], 0.0) }
+    }
+    k
+}
+
+fn pair(raw: [u8], i: u64) -> u64 { if i + 1 < raw.len() { raw[i].to_u64() + raw[i + 1].to_u64() * 256 } else { 0 } }
+
+/// Reads a 16-bit WAV of any rate, and gives one channel at ours.
+fn take_in(raw: [u8], name: str) -> Vec<f32> fails { Wrong } {
+    let ways: u64 = 0
+    let rate: u64 = 0
+    let i: u64 = 12
+    while i + 8 < raw.len() {
+        let kind = pair(raw, i)
+        let size = pair(raw, i + 4) + pair(raw, i + 6) * 65536
+        // "fmt " and "data"
+        if kind == 28006 && pair(raw, i + 22) == 16 {
+            ways = pair(raw, i + 10)
+            rate = pair(raw, i + 12) + pair(raw, i + 14) * 65536
+        }
+        if kind == 24932 && ways > 0 && rate > 0 {
+            let n = std.num.min(size, raw.len() - i - 8) / (2 * ways)
+            let x = Vec.new<f32>()
+            for j in 0..n {
+                let v = pair(raw, i + 8 + j * 2 * ways).to_f32()
+                x.push((if v > 32767.0 { v - 65536.0 } else { v }) / 32768.0)
+            }
+            return retime(x, rate)
+        }
+        i = i + 8 + size + (size & 1)
+    }
+    fail Wrong { why: "$name is not a 16-bit WAV" }
+}
+
+/// The same sound at our rate: each new sample weighs the 24 old ones around it.
+fn retime(x: Vec<f32>, rate: u64) -> Vec<f32> {
+    let ours = RATE.to_u64()
+    if rate == ours { return x.clone() }
+    let o = Vec.new<f32>()
+    for i in 0..x.len() * ours / rate {
+        let at = i * rate / ours
+        let part = (i * rate % ours).to_f32() / RATE
+        let sum: f32 = 0.0
+        for j in 0..24 {
+            if at + j < 11 || at + j - 11 >= x.len() { continue }
+            let d = (part + 11.0 - j.to_f32()) * 3.14159265
+            let w = if std.f32.abs(d) < 0.0001 { 1.0 } else { std.f32.sin(d) / d * (0.5 + 0.5 * std.f32.cos(d / 12.0)) }
+            sum = sum + x[at + j - 11] * w
+        }
+        o.push(sum)
+    }
+    o
+}
+
+/// Takes out the rumble and the silence before the first word, evens the loud
+/// and soft words, and sets the loudness.
+fn level(x: Vec<f32>) -> Vec<f32> {
+    let clean = Vec.new<f32>()
+    let low: f32 = 0.0
+    let low2: f32 = 0.0
+    let peak: f32 = 0.0
+    for v in x {
+        low = low + 0.0045 * (v - low)
+        let a = v - low
+        low2 = low2 + 0.0045 * (a - low2)
+        clean.push(a - low2)
+        peak = std.f32.max(peak, std.f32.abs(a - low2))
+    }
+    let first: u64 = 0
+    while first < clean.len() && std.f32.abs(clean[first]) < peak * 0.05 { first = first + 1 }
+    let o = Vec.new<f32>()
+    for i in first - std.num.min(first, 480)..clean.len() { o.push(clean[i]) }
+    for pass in 0..2 {
+        let sum: f32 = 0.0
+        let n: f32 = 1.0
+        for v in o { if std.f32.abs(v) > peak * 0.05 { sum = sum + v * v; n = n + 1.0 } }
+        let g = 0.26 / std.f32.max(0.0001, std.f32.sqrt(sum / n))
+        let env: f32 = 0.0
+        peak = 0.0
+        for y in mut o {
+            let v = y * g
+            env = std.f32.max(std.f32.abs(v), env * 0.9996)
+            // Above this, twice as loud comes out 1.4 times as loud. Once is enough.
+            y = if pass == 0 && env > 0.35 { v * std.f32.sqrt(0.35 / env) } else { v }
+            peak = std.f32.max(peak, std.f32.abs(y))
+        }
+    }
+    o
+}
+
+/// Lowers this layer to `least` while the voice speaks.
+fn Track.duck(mut k: Track, voice: Track, least: f32) {
+    let env: f32 = 0.0
+    let g: f32 = 1.0
+    for i in 0..k.l.len() {
+        env = std.f32.max(std.f32.abs(voice.l[i]), env * 0.9997)
+        let want: f32 = if env > 0.012 { least } else { 1.0 }
+        g = g + (want - g) * (if want < g { 0.0014 } else { 0.00012 })
+        k.l[i] = k.l[i] * g
+        k.r[i] = k.r[i] * g
+    }
+}
+
+/// Keeps every peak under `top`: turns down a moment early, and back up slowly.
+fn Track.cap(mut k: Track, top: f32) {
+    let n = k.l.len()
+    let g = Vec.filled(n + 1, 1.0f32)
+    for j in 0..n {
+        let i = n - 1 - j
+        let loud = std.f32.max(std.f32.abs(k.l[i]), std.f32.abs(k.r[i]))
+        g[i] = std.f32.min(if loud > top { top / loud } else { 1.0 }, g[i + 1] + 0.004)
+    }
+    let now: f32 = 1.0
+    for i in 0..n {
+        now = std.f32.min(g[i], now + 0.00006)
+        k.l[i] = k.l[i] * now
+        k.r[i] = k.r[i] * now
+    }
+}

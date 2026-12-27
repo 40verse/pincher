@@ -170,6 +170,7 @@ fn Film.shoot(mut f: Film, lib: Lib, show: Reel, frame: u64, many: u64) -> Vec<u
     let wide = f.w > f.h
     let st = show.stage(t0, t0, wide)
     if st.pen > 0.0 { f.ink.lay(show.sign, st.pen) }
+    f.pool.vivid = 0.0
     if !st.wet.list.is_empty() { f.pool.lay(show.crab, st.wet) }
     let grade = (st.bloom, st.gain, st.flash)
     for n in 0..many {
@@ -278,6 +279,7 @@ fn Film.shade(mut f: Film, lib: Lib, s: Stage, cam: Lens, sun: Lens, sky: Lens, 
             let ink = mat.ink
             let rough = mat.rough
             let shine: f32 = 0.04
+            let dull: f32 = 1.0
             let lx = q.dot(prop.m.x)
             let ly = q.dot(prop.m.y)
             let front = n.dot(prop.m.z) > 0.9
@@ -311,12 +313,15 @@ fn Film.shade(mut f: Film, lib: Lib, s: Stage, cam: Lens, sun: Lens, sky: Lens, 
                     let rise = std.f32.min(2.6, near / std.f32.sqrt(1.0001 - near * near)) * 0.9
                     let deep = std.f32.min(1.0, (0.0 - d.x) / lip)
                     n = face.n.add(prop.m.x.by(d.y * rise + (n.x - face.n.x) * 0.12)).add(prop.m.y.by(d.z * rise + (n.y - face.n.y) * 0.12)).unit()
-                    ink = hex(0xb80f24).mix(hex(0x8a0819), deep * 0.7).mix(hex(0x40030c), tone * f.pool.set)
+                    let lively = hex(0xe2162e).mix(hex(0xc01026), deep * 0.7).mix(hex(0x6e0716), tone * f.pool.set)
+                    ink = hex(0xb80f24).mix(hex(0x8a0819), deep * 0.7).mix(hex(0x40030c), tone * f.pool.set).mix(lively, f.pool.vivid)
                     rough = 0.12
                     shine = 0.06
                 } else {
                     // The wall darkens where it meets the blood.
                     ink = ink.by(1.0 - 0.55 * std.f32.exp(d.x * -90.0))
+                    // A black wall hardly shines.
+                    dull = std.f32.min(1.0, 0.05 + mat.ink.x * 12.0)
                 }
             }
             if mat.kind == DEW && front {
@@ -326,7 +331,27 @@ fn Film.shade(mut f: Film, lib: Lib, s: Stage, cam: Lens, sun: Lens, sky: Lens, 
                 let lean = 0.62 * std.f32.min(2.4, up / std.f32.sqrt(1.02 - up * up)) / std.f32.max(up, 0.0001)
                 n = face.n.add(prop.m.x.by(x * lean)).add(prop.m.y.by(y * lean)).unit()
                 ink = hex(0xa30c20).mix(hex(0x4a0410), up * up)
+                if f.pool.vivid > 0.0 {
+                    // In the air, light comes through it from behind.
+                    let glow = hex(0xff2a40).mix(hex(0xb80c22), up * up).by(1.0 + 0.6 * f.pool.vivid)
+                    ink = ink.mix(glow, f.pool.vivid)
+                }
                 rough = 0.09
+                shine = 0.06
+            }
+            if mat.kind == TEAR && front {
+                // Round all the way about, from the tip to the belly.
+                let y = std.f32.max(-0.9999, std.f32.min(0.9999, ly / prop.ky))
+                let across = std.f32.sqrt(1.0 - y * y)
+                let half = std.f32.sqrt((1.0 - y) * 0.5)
+                let belly = half * std.f32.sqrt(half)
+                let u = std.f32.max(-0.995, std.f32.min(0.995, lx / prop.kx / std.f32.max(0.0001, across * belly)))
+                let slope = (y * belly + 0.75 * across * std.f32.sqrt(half) * std.f32.sqrt((1.0 + y) * 0.5)) / std.f32.max(0.001, across)
+                n = prop.m.x.by(u).add(prop.m.y.by(slope)).add(prop.m.z.by(std.f32.sqrt(1.0 - u * u))).unit()
+                // The light that went in at the top left comes out low on the right.
+                let out = std.f32.max(0.0, u * 0.55 - n.dot(prop.m.y) * 0.75 + 0.15)
+                ink = hex(0xd2142e).mix(hex(0x5e0612), u * u * 0.75).mix(hex(0xff3a48), std.f32.min(1.0, out * out * 0.9))
+                rough = 0.07
                 shine = 0.06
             }
             if (mat.kind == CARD || mat.kind == SOAK) && !front { ink = v(0.05, 0.035, 0.03) }
@@ -405,7 +430,7 @@ fn Film.shade(mut f: Film, lib: Lib, s: Stage, cam: Lens, sun: Lens, sky: Lens, 
                     let nh = std.f32.max(0.0, n.dot(h))
                     let a = std.f32.max(rough * rough, 0.012) + s.size * 0.25
                     let k = nh * nh * (a * a - 1.0) + 1.0
-                    let gl = shine * a * a / (3.14159 * k * k) * 0.6
+                    let gl = dull * shine * a * a / (3.14159 * k * k) * 0.6
                     lit = lit.add(s.key.times(ink.add(v(gl, gl, gl))).by(nl * on))
                 }
             }
@@ -426,6 +451,7 @@ fn Film.shade(mut f: Film, lib: Lib, s: Stage, cam: Lens, sun: Lens, sky: Lens, 
             let k = 1.0 - en
             let k2 = k * k
             let gloss = shine + (1.0 - shine) * k2 * k2 * k * (1.0 - rough * 0.8)
+            gloss = gloss * dull
             let see = ZERO
             for pan in s.panels {
                 let dd = m.dot(pan.d)

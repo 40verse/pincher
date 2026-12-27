@@ -2,7 +2,7 @@
 
 ![CRABHIVE presents PINCHER, with a claw for its C. An SVG vectorization tool.](still.jpg)
 
-Thirty-two and a half seconds, tall and wide. One Blood program draws every frame and makes every sound except the voice. Pincher traced the claw, the lettering, the license page and all the pictures first, so the shapes on screen are its own drawings. The crab at the end is the exception: its 48 tiles come straight from the logo.
+Forty-seven and a half seconds, tall and wide. One Blood program draws every frame and makes every sound except the voice, which it mixes in. Pincher traced the claw, the lettering, the license page and all the pictures first, so the shapes on screen are its own drawings. The crab at the end is the exception: its 48 tiles come straight from the logo.
 
 ```sh
 sh make.sh art      # draw the artwork, then trace it with Pincher
@@ -11,11 +11,33 @@ sh make.sh sound    # write the soundtrack, whole and in parts
 sh make.sh tall     # 1080x1920. Also: wide, loop, still
 ```
 
-It needs Pincher built in `../bin`, Blood 0.0.23, Node 22.2 or later, ffmpeg, and `FONT` set to a copy of `SourceCodePro-Regular.ttf`. A full cut takes about 30 minutes on 12 threads and 12 GB of space while it runs. `MANY=8` gives a quick, grainy look.
+It needs Pincher built in `../bin`, Blood 0.0.23, Node 22.2 or later, ffmpeg, and `FONT` set to a copy of `SourceCodePro-Regular.ttf`. A full cut takes about 50 minutes on 12 threads and 18 GB of space while it runs. `MANY=8` gives a quick, grainy look.
 
 The finished ad stars a portrait that is not in this repo. Set `PORTRAIT` to a picture of your own, about two parts wide to three high. Without it, the poster from the test pictures takes its place. `FROM` and `TO` pick the colour that changes in the recolor scene. The camera goes in on our portrait's eye, so for another picture set `EYE`, `IRIS`, `CHEEK` and `PARTS` in `show.blood`, and the same parts in `paint.mjs`.
 
-The voice is not in the repo either. Set `VOICE` to a recording as long as the film, and `sound` lays it over the music.
+## The voice
+
+The voice is not in the repo either. To use yours, record nine takes, name them `1` to `9`, and set `VOICE` to their folder. A phone in a quiet room is fine, and so is any format ffmpeg reads.
+
+```sh
+VOICE=my-takes sh make.sh sound
+```
+
+| Take | Line | Starts at | Room |
+|---|---|---|---|
+| 1 | I built a world-class vectorizer in Blood. | 1.55 s | 3.5 s |
+| 2 | CRABHIVE presents Pincher, an SVG vectorization tool. | 5.05 s | 4.5 s |
+| 3 | CRABHIVE's vectorizer was built to turn any generated image into SVG. Fast. | 9.55 s | 6.5 s |
+| 4 | Now let's vectorize this. | 16.05 s | 5.0 s |
+| 5 | Now recolor it. | 21.05 s | 5.5 s |
+| 6 | Now I'm signing it in Blood. | 26.60 s | 6.8 s |
+| 7 | Pincher is thirty-one times faster than my original implementation. | 33.48 s | 4.3 s |
+| 8 | It can transform any image into SVG in milliseconds. | 37.80 s | 6.8 s |
+| 9 | Head over to the repo and check it out. | 44.60 s | 2.9 s |
+
+The scenes are timed to an unhurried reading. The marks are at the top of `voice.blood`, and the moments the words land on screen are at the top of `show.blood`.
+
+`voice.blood` puts each take at its mark, trims the silence before the first word, makes all nine equally loud, and turns the music down while someone speaks. It tells you when a take runs into the next one.
 
 ## How it draws
 
@@ -30,12 +52,13 @@ There is no game engine and no graphics card involved. Each frame is the average
 | `pool.blood` | blood on a wall: splats that flow together, and drops that set into the crab |
 | `show.blood` | the scenes, second by second |
 | `sound.blood` | drums, claws, metal, a pen and a room |
+| `voice.blood` | places the voice, and moves the music out of its way |
 | `art.mjs` | draws the original artwork and lettering, before tracing |
 | `recolor.mjs` | moves one family of colours in an SVG to another |
 
 ## The blood
 
-Every drop on the wall is a soft field that says how far away its edge is. The fields add up, so two drops that touch pull into one. In the last scene each of 48 drops turns from a splat into one tile of the CRABHIVE crab, and the fields sharpen until thin gaps open between the tiles.
+Every drop on the wall is a soft field that says how far away its edge is. The fields add up, so two drops that touch pull into one. The drop that opens the film is a single outline with a tail, shaded as if it were round. In the last scene each of 48 drops turns from a splat into one tile of the CRABHIVE crab, and the fields sharpen until thin gaps open between the tiles.
 
 ## The zoom and the recolor
 

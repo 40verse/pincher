@@ -204,6 +204,8 @@ const WET: u32 = 6
 const SOAK: u32 = 7
 /// A round drop of blood, for a circle.
 const DEW: u32 = 8
+/// One with a tail.
+const TEAR: u32 = 9
 
 /// One thing in the scene: a cut-out shape, or a block when `shape` is NONE.
 struct Prop {

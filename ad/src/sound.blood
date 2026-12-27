@@ -212,40 +212,52 @@ fn long_word(mut b: std.bytes.Bytes, n: u64) {
 }
 
 /// The whole score, in three layers: blows, the race, and the air between.
-fn score(out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn score(out: str, voice: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Wrong } {
     let hits = Track.new()
     let race = Track.new()
     let air = Track.new()
 
+    // One drop. It is almost silent until it lands.
+    air.growl(0.0, LAND, 0.10, 36.7, 0.75, 260.0, 1.6)
+    air.rush(0.12, LAND, 0.26, 900.0, 200.0)
+    hits.boom(LAND, 1.0, 190.0, 34.0, 1.2)
+    hits.burst(LAND, 0.75, 1100.0, 260.0, 0.8, 0.22, 0.0, 150)
+    air.drip(LAND, 1.0, 0.7, 0.0)
+    for i in 0..16 { hits.drip(LAND + 0.08 + 0.34 * chance(i, 151), 0.10 + 0.20 * chance(i, 152), 0.8 + 0.9 * chance(i, 153), swing(i, 154) * 0.9) }
+    air.rush(LAND + 0.15, CLAIM, 0.60, 260.0, 6400.0)
+
     // The claim: a blow to the beat, the last one hardest, and wet.
     for n in 0..4 {
-        let t = CLAIM + n.to_f32() * 0.5
+        let t = CLAIM + BLOWS[n]
         let hard: f32 = if n == 3 { 1.0 } else { 0.86 }
         hits.boom(t, 0.86 * hard, 210.0, 43.0, if n == 3 { 0.9 } else { 0.42 })
         hits.burst(t, 0.95 * hard, 1900.0, 700.0, 0.9, 0.13, 0.0, 10 + n)
         hits.burst(t, 0.40 * hard, 6200.0, 4200.0, 1.0, 0.06, 0.3, 20 + n)
         air.rush(t - 0.12, t, 0.22, 700.0, 4000.0)
     }
-    for i in 0..9 { hits.drip(1.52 + 0.035 * i.to_f32() + 0.02 * chance(i, 65), 0.16 + 0.22 * chance(i, 66), 0.7 + 0.9 * chance(i, 67), swing(i, 68) * 0.8) }
+    for i in 0..9 { hits.drip(CLAIM + BLOWS[3] + 0.02 + 0.035 * i.to_f32() + 0.02 * chance(i, 65), 0.16 + 0.22 * chance(i, 66), 0.7 + 0.9 * chance(i, 67), swing(i, 68) * 0.8) }
     air.growl(CLAIM, NAME - 0.05, 0.36, 36.7, 0.25, 900.0, 0.35)
 
     // The name.
     air.rush(NAME - 0.42, NAME, 0.65, 300.0, 6800.0)
     hits.boom(NAME, 1.0, 230.0, 36.7, 1.4)
     hits.burst(NAME, 1.1, 2100.0, 450.0, 0.8, 0.26, 0.0, 61)
-    hits.snip(NAME + 0.5, 1.0)
-    hits.boom(NAME + 0.5, 0.95, 220.0, 41.0, 0.8)
-    hits.burst(NAME + 0.5, 0.8, 1800.0, 600.0, 0.9, 0.14, 0.0, 62)
-    hits.boom(NAME + 0.75, 0.62, 180.0, 49.0, 0.30)
-    hits.boom(NAME + 1.0, 0.85, 210.0, 36.7, 1.3)
-    hits.burst(NAME + 1.0, 0.6, 1500.0, 500.0, 0.9, 0.14, 0.0, 63)
+    hits.boom(NAME + 0.5, 0.80, 220.0, 41.0, 0.6)
+    air.rush(REVEAL - 0.34, REVEAL, 0.55, 300.0, 6000.0)
+    hits.boom(REVEAL, 1.0, 225.0, 36.7, 1.3)
+    hits.burst(REVEAL, 1.0, 1900.0, 500.0, 0.8, 0.22, 0.0, 63)
+    hits.snip(REVEAL + 0.5, 1.0)
+    hits.burst(REVEAL + 0.5, 0.8, 1800.0, 600.0, 0.9, 0.14, 0.0, 62)
     air.growl(NAME, WHY - 0.1, 0.30, 36.7, 0.5, 700.0, -0.5)
-    hits.snip(NAME + 2.0, 0.55)
+    hits.snip(REVEAL + 2.0, 0.55)
+    hits.boom(TOOL, 0.80, 205.0, 41.0, 0.7)
+    hits.burst(TOOL, 0.6, 1700.0, 600.0, 0.9, 0.12, 0.0, 64)
+    hits.boom(TOOL + 1.0, 0.55, 180.0, 46.0, 0.35)
     air.rush(WHY - 0.34, WHY, 0.55, 260.0, 5200.0)
 
     // Why. Four taps, and in on the picture until its pixels show.
     for i in 0..4 {
-        let t = WHY + i.to_f32() * 0.5
+        let t = WHY + SAID[i]
         hits.boom(t, if i == 0 || i == 3 { 0.80 } else { 0.55 }, 200.0, 46.0, 0.35)
         hits.burst(t, 0.55, 1700.0, 700.0, 0.9, 0.09, 0.0, 30 + i)
     }
@@ -314,19 +326,19 @@ fn score(out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError }
     hits.boom(NUMBER, 1.0, 230.0, 36.7, 1.3)
     hits.burst(NUMBER, 1.1, 2200.0, 400.0, 0.8, 0.30, 0.0, 41)
     hits.ring(NUMBER, 0.10, 293.7, 1.2, 0.0)
-    hits.boom(NUMBER + 0.5, 0.92, 210.0, 41.0, 0.9)
-    hits.burst(NUMBER + 0.5, 1.0, 1900.0, 600.0, 0.9, 0.18, 0.0, 42)
+    hits.boom(NUMBER + 1.0, 0.92, 210.0, 41.0, 0.9)
+    hits.burst(NUMBER + 1.0, 1.0, 1900.0, 600.0, 0.9, 0.18, 0.0, 42)
     air.growl(NUMBER, ANY - 0.05, 0.34, 36.7, 0.5, 800.0, -0.3)
 
     // Four pictures. Each one lands, and turns over.
     for i in 0..4 {
-        let t = ANY + i.to_f32() * 0.5
+        let t = ANY + i.to_f32()
         let last = i == 3
         hits.boom(t, if last { 1.0 } else { 0.82 }, 215.0, if last { 36.7 } else { 45.0 }, if last { 1.1 } else { 0.40 })
         hits.burst(t, 0.90, 1900.0, 650.0, 0.9, 0.13, 0.0, 80 + i)
-        air.rush(t + 0.15, t + 0.33, 0.40, 900.0, 5200.0)
-        hits.burst(t + 0.33, 0.42, 4200.0, 2400.0, 0.7, 0.03, -0.3, 90 + i)
-        hits.ring(t + 0.33, 0.07, 587.3 * [1.0f32, 1.1892, 1.3348, 1.4983][i], 0.30, -0.3)
+        air.rush(t + 0.28, t + 0.50, 0.40, 900.0, 5200.0)
+        hits.burst(t + 0.50, 0.42, 4200.0, 2400.0, 0.7, 0.03, -0.3, 90 + i)
+        hits.ring(t + 0.50, 0.07, 587.3 * [1.0f32, 1.1892, 1.3348, 1.4983][i], 0.30, -0.3)
     }
     air.growl(ANY, CRAB - 0.12, 0.32, 36.7, 0.25, 800.0, 0.3)
 
@@ -349,14 +361,14 @@ fn score(out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError }
     air.growl(WHOLE, END - 0.1, 0.28, 36.7, 0.5, 640.0, -0.7)
 
     // Quiet. A heart, and a pen.
-    for t in [DEED + 0.1, DEED + 0.75, DEED + 1.5, DEED + 2.25] {
+    for t in [DEED + 0.1, DEED + 0.9, DEED + 1.7, DEED + 2.5, DEED + 3.3] {
         air.boom(t, 0.24, 74.0, 38.0, 0.16)
         air.boom(t + 0.20, 0.16, 68.0, 36.0, 0.16)
     }
     air.scratch(read_pen())
-    for i in 0..3 { hits.burst(SIGN + i.to_f32() * 0.375, 0.20 + (if i == 2 { 0.10 } else { 0.0 }), 1500.0, 800.0, 0.9, 0.05, 0.0, 50 + i) }
+    for i in 0..3 { hits.burst(SIGN + [-0.10f32, 0.40, 1.65][i], 0.20 + (if i == 2 { 0.10 } else { 0.0 }), 1500.0, 800.0, 0.9, 0.05, 0.0, 50 + i) }
     // One drop.
-    air.drip(SIGN + 2.0 / PEN, 1.0, 1.0, 0.1)
+    air.drip(SIGN + 2.0 / PEN, 1.0, 1.0, -0.3)
     air.rush(RACE - 0.40, RACE, 0.45, 400.0, 6000.0)
 
     // Put the blows and the race in a big room, and clear it for the pen and for the first drops.
@@ -381,7 +393,17 @@ fn score(out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError }
         all.r[i] = warm(all.r[i] * 1.35) * g
         peak = std.f32.max(peak, std.f32.max(std.f32.abs(all.l[i]), std.f32.abs(all.r[i])))
     }
-    all.save("$out/pincher-sound.wav", 0.72 / peak)?
+    if voice == "" { all.save("$out/pincher-sound.wav", 0.72 / peak)? } else {
+        let said = speak(voice)?
+        let mix = Track.new()
+        mix.add(all, 0.72 / peak)
+        mix.duck(said, 0.34)
+        mix.add(said, 1.0)
+        mix.add(room(said, 0.05, 0.62), 1.0)
+        mix.cap(0.78)
+        mix.save("$out/pincher-sound.wav", 1.0)?
+        said.save("$out/pincher-sound-voice.wav", 0.8)?
+    }
     hits.save("$out/pincher-sound-hits.wav", 0.45)?
     race.save("$out/pincher-sound-race.wav", 0.45)?
     air.save("$out/pincher-sound-air.wav", 0.45)?
