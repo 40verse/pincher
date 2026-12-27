@@ -1,0 +1,84 @@
+namespace ad
+
+/// A spot along the signature: where, how heavy, and when the pen is there.
+@derive(Copy)
+struct Dab {
+    x: f32,
+    y: f32,
+    r: f32,
+    t: f32,
+    /// False where the pen was lifted to get here.
+    joined: bool,
+}
+
+/// The wet ink on the paper: its height, over the part that gets signed.
+struct Ink {
+    z: Vec<f32>,
+    on: bool,
+}
+
+/// The signed part of the paper, in the paper picture's pixels.
+const INK_X: f32 = 240.0
+const INK_Y: f32 = 1680.0
+const INK_W: u64 = 2700
+const INK_H: u64 = 1170
+const INK_K: f32 = 1.5
+
+fn Ink.new() -> Ink { Ink { z: [], on: false } }
+
+/// Lays the ink down as it is at time `now`.
+fn Ink.lay(mut k: Ink, sign: [Dab], now: f32) {
+    k.on = true
+    if k.z.is_empty() { k.z = Vec.filled(INK_W * INK_H, 0.0) } else { wipe(mut k.z, 0.0) }
+    for i in 0..sign.len() {
+        let b = sign[i]
+        if b.t > now && (!b.joined || sign[i - 1].t > now) { continue }
+        let a = if b.joined { sign[i - 1] } else { b }
+        let e = if b.t > now { (now - a.t) / (b.t - a.t) } else { 1.0 }
+        let bx = a.x + (b.x - a.x) * e
+        let by = a.y + (b.y - a.y) * e
+        // Ink spreads a little after the pen has gone.
+        let ra = a.r * swell(now - a.t)
+        let rb = (a.r + (b.r - a.r) * e) * swell(now - b.t)
+        let x0 = (a.x - INK_X) * INK_K
+        let y0 = (a.y - INK_Y) * INK_K
+        let x1 = (bx - INK_X) * INK_K
+        let y1 = (by - INK_Y) * INK_K
+        let r0 = ra * INK_K
+        let r1 = rb * INK_K
+        let big = std.f32.max(r0, r1) + 1.0
+        let dx = x1 - x0
+        let dy = y1 - y0
+        let dd = std.f32.max(dx * dx + dy * dy, 1.0e-6)
+        for y in past(std.f32.min(y0, y1) - big, INK_H)..past(std.f32.max(y0, y1) + big, INK_H) {
+            for x in past(std.f32.min(x0, x1) - big, INK_W)..past(std.f32.max(x0, x1) + big, INK_W) {
+                let px = x.to_f32() + 0.5 - x0
+                let py = y.to_f32() + 0.5 - y0
+                let u = std.f32.max(0.0, std.f32.min(1.0, (px * dx + py * dy) / dd))
+                let r = r0 + (r1 - r0) * u
+                let ex = px - dx * u
+                let ey = py - dy * u
+                let d = 1.0 - (ex * ex + ey * ey) / (r * r)
+                if d <= 0.0 { continue }
+                let h = std.f32.sqrt(d) * r / INK_K * 0.62
+                let at = y * INK_W + x
+                if h > k.z[at] { k.z[at] = h }
+            }
+        }
+    }
+}
+
+@inline
+fn swell(age: f32) -> f32 { 1.0 - 0.3 * std.f32.exp(std.f32.max(age, 0.0) * -7.0) }
+
+/// The ink at a place on the paper: its height, and its slope each way.
+@inline
+fn Ink.at(k: Ink, x: f32, y: f32) -> V {
+    if !k.on { return ZERO }
+    let u = (x - INK_X) * INK_K
+    let w = (y - INK_Y) * INK_K
+    if u < 2.0 || w < 2.0 || u > INK_W.to_f32() - 3.0 || w > INK_H.to_f32() - 3.0 { return ZERO }
+    let i = w.to_u64() * INK_W + u.to_u64()
+    if k.z[i] <= 0.0 { return ZERO }
+    v(k.z[i], (k.z[i + 1] - k.z[i - 1]) * 0.5 * INK_K, (k.z[i + INK_W] - k.z[i - INK_W]) * 0.5 * INK_K)
+}

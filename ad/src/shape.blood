@@ -1,0 +1,221 @@
+namespace ad
+
+/// A flat shape with holes. The points run with the inside on the right.
+struct Shape {
+    x: Vec<f32>,
+    y: Vec<f32>,
+    /// How each point moves when the outline shrinks by one.
+    ix: Vec<f32>,
+    iy: Vec<f32>,
+    /// Where each ring begins, and where the last one ends.
+    from_: Vec<u64>,
+    ink: V,
+}
+
+fn Shape.new(ink: V) -> Shape { Shape { x: [], y: [], ix: [], iy: [], from_: [0], ink } }
+
+/// Ends the ring begun since the last one.
+fn Shape.close(mut s: Shape) {
+    let a = s.from_[s.from_.len() - 1]
+    while s.x.len() > a + 1 && std.f32.abs(s.x[s.x.len() - 1] - s.x[a]) + std.f32.abs(s.y[s.y.len() - 1] - s.y[a]) < 1.0e-6 {
+        s.x.truncate(s.x.len() - 1)
+        s.y.truncate(s.y.len() - 1)
+    }
+    if s.x.len() < a + 3 {
+        s.x.truncate(a)
+        s.y.truncate(a)
+        return
+    }
+    s.from_.push(s.x.len())
+}
+
+@inline
+fn Shape.point(mut s: Shape, x: f32, y: f32) {
+    let n = s.x.len()
+    if n > s.from_[s.from_.len() - 1] && std.f32.abs(s.x[n - 1] - x) + std.f32.abs(s.y[n - 1] - y) < 1.0e-6 { return }
+    s.x.push(x)
+    s.y.push(y)
+}
+
+/// Works out the shrinking directions once all points are in place.
+fn Shape.finish(mut s: Shape) {
+    s.ix.clear()
+    s.iy.clear()
+    for r in 0..s.from_.len() - 1 {
+        let a = s.from_[r]
+        let n = s.from_[r + 1] - a
+        for i in 0..n {
+            let p = a + (i + n - 1) % n
+            let q = a + i
+            let t = a + (i + 1) % n
+            let e = v(s.x[q] - s.x[p], s.y[q] - s.y[p], 0.0).unit()
+            let f = v(s.x[t] - s.x[q], s.y[t] - s.y[q], 0.0).unit()
+            // The inside is on the right: turn each side a quarter clockwise.
+            let mx = e.y + f.y
+            let my = 0.0 - e.x - f.x
+            let k = 1.0 / std.f32.max(1.0 + e.dot(f), 0.35)
+            s.ix.push(mx * k)
+            s.iy.push(my * k)
+        }
+    }
+}
+
+fn Shape.moved(s: Shape, k: f32, dx: f32, dy: f32) -> Shape {
+    let o = Shape { x: [], y: [], ix: s.ix.clone(), iy: s.iy.clone(), from_: s.from_.clone(), ink: s.ink }
+    for i in 0..s.x.len() {
+        o.x.push(s.x[i] * k + dx)
+        o.y.push(s.y[i] * k + dy)
+    }
+    o
+}
+
+/// Reads the shapes out of an SVG that Pincher wrote. A point (x, y) lands at
+/// (x - `cx`, `cy` - y) times `k`. A blend becomes the colour halfway.
+fn read_svg(text: [u8], cx: f32, cy: f32, k: f32) -> Vec<Shape> {
+    let out = Vec.new<Shape>()
+    let i: u64 = 0
+    let last: [u32; 2] = [0, 0]
+    while i + 8 < text.len() {
+        if text[i] == '#' && text[i - 1] == '"' && text[i - 7] == 'c' {
+            last[0] = last[1]
+            last[1] = colour(text, i + 1)
+        }
+        if !(text[i] == '<' && text[i + 1] == 'p' && text[i + 2] == 'a') {
+            i = i + 1
+            continue
+        }
+        while text[i] != '"' { i = i + 1 }
+        let flat = text[i + 1] == '#'
+        let ink = if flat { hex(colour(text, i + 2)) } else { hex(last[0]).mix(hex(last[1]), 0.5) }
+        while !(text[i] == 'd' && text[i + 1] == '=') { i = i + 1 }
+        i = i + 3
+        // The backdrop is the only path that starts with a capital.
+        if text[i] == 'M' { continue }
+        let s = Shape.new(ink)
+        let x: f32 = 0.0
+        let y: f32 = 0.0
+        let x0: f32 = 0.0
+        let y0: f32 = 0.0
+        let cmd: u8 = 0
+        let n: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        while text[i] != '"' {
+            if text[i] == 'z' {
+                s.close()
+                x = x0
+                y = y0
+                i = i + 1
+                continue
+            }
+            if text[i] == 'm' || text[i] == 'l' || text[i] == 'c' {
+                cmd = text[i]
+                i = i + 1
+            }
+            let want: u64 = if cmd == 'c' { 6 } else { 2 }
+            for q in 0..want {
+                while text[i] == ' ' { i = i + 1 }
+                let minus = text[i] == '-'
+                if minus { i = i + 1 }
+                let u: f32 = 0.0
+                while text[i] >= '0' && text[i] <= '9' {
+                    u = u * 10.0 + (text[i] - '0').to_f32()
+                    i = i + 1
+                }
+                n[q] = if minus { 0.0 - u } else { u }
+            }
+            if cmd == 'c' {
+                let long = std.f32.sqrt(n[4] * n[4] + n[5] * n[5])
+                let steps = std.f32.max(3.0, std.f32.min(26.0, long / 45.0)).to_u64()
+                for q in 1..=steps {
+                    let t = q.to_f32() / steps.to_f32()
+                    let w = 1.0 - t
+                    let a = 3.0 * w * w * t
+                    let b = 3.0 * w * t * t
+                    let c = t * t * t
+                    s.point((x + a * n[0] + b * n[2] + c * n[4] - cx) * k, (cy - y - a * n[1] - b * n[3] - c * n[5]) * k)
+                }
+                x = x + n[4]
+                y = y + n[5]
+            } else {
+                x = x + n[0]
+                y = y + n[1]
+                if cmd == 'm' {
+                    x0 = x
+                    y0 = y
+                }
+                s.point((x - cx) * k, (cy - y) * k)
+            }
+        }
+        if s.from_.len() > 1 {
+            s.finish()
+            out.push(move s)
+        }
+    }
+    out
+}
+
+fn colour(text: [u8], at: u64) -> u32 {
+    let c: u32 = 0
+    for i in at..at + 6 {
+        let b = text[i]
+        c = c * 16 + (if b >= 'a' { b - 'a' + 10 } else { b - '0' }).to_u32()
+    }
+    c
+}
+
+/// One face of the alphabet: a shape and a width for each letter.
+struct Font {
+    tall: f32,
+    of: Vec<u32>,
+    wide: Vec<f32>,
+}
+
+/// Cuts a traced sheet of letters into a font. The shapes go to the library.
+fn read_font(svg: [u8], list: str, mut lib: Vec<Shape>) -> Font {
+    let rows = list.lines()
+    let head = rows[0].split(" ")
+    let tall = count(head[0]).to_f32()
+    let cw = count(head[2]).to_f32() * 10.0
+    let ch = count(head[3]).to_f32() * 10.0
+    let cols = count(head[4])
+    let f = Font { tall, of: Vec.filled(128, 0), wide: Vec.filled(128, 0.0) }
+    let own = Vec.new<Shape>()
+    for i in 1..rows.len() {
+        own.push(Shape.new(ZERO))
+        if rows[i].len() < 3 { continue }
+        let c = rows[i].byte(0).to_u64()
+        f.of[c] = (lib.len() + i - 1).to_u32()
+        f.wide[c] = count(rows[i].split(" ")[1]).to_f32()
+    }
+    for s in read_svg(svg, 0.0, 0.0, 1.0) {
+        if s.ink.x > 0.2 { continue }
+        let col = (s.x[0] / cw).to_u64()
+        let row = ((0.0 - s.y[0]) / ch).to_u64()
+        let to = row * cols + col
+        if to >= own.len() { continue }
+        for r in 0..s.from_.len() - 1 {
+            for i in s.from_[r]..s.from_[r + 1] {
+                // Sheet tenths of a pixel to letter units, feet on the ground.
+                own[to].x.push((s.x[i] - col.to_f32() * cw - 60.0) / 3.0)
+                own[to].y.push((s.y[i] + row.to_f32() * ch + 200.0) / 3.0 + tall)
+            }
+            let end = own[to].x.len()
+            own[to].from_.push(end)
+        }
+    }
+    for o in mut own { o.finish() }
+    for s in own { lib.push(s.clone()) }
+    f
+}
+
+const GAP: f32 = 62.0
+const SPACE: f32 = 230.0
+
+/// How wide a line of text is, in letter units.
+fn Font.width(f: Font, s: str) -> f32 {
+    let w: f32 = 0.0
+    for i in 0..s.len() { w = w + step(f, s.byte(i)) }
+    std.f32.max(w - GAP, 1.0)
+}
+
+@inline
+fn step(f: Font, c: u8) -> f32 { if c == ' ' { SPACE } else { f.wide[c.to_u64()] + GAP } }

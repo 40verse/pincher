@@ -3,7 +3,7 @@
 # Needs Node 22.2 or later and Python 3. Set POTRACE=potrace if you have it.
 set -e
 cd "$(dirname "$0")"
-[ -x ../bin/pincher ] || { echo "build Pincher first: mkdir -p bin && blood build pincher.main -o bin/pincher"; exit 1; }
+[ -x ../bin/pincher ] || { echo "build Pincher first: sh install.sh"; exit 1; }
 [ -d node_modules ] || npm install --no-audit --no-fund
 [ -f pictures/stamp.png ] || node pictures.mjs pictures
 export PYTHONPATH="$PWD/python:$PYTHONPATH"
