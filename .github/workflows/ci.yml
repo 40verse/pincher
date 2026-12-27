@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86-64, os: ubuntu-24.04 }
+          - { name: Linux ARM, os: ubuntu-24.04-arm }
+          - { name: Mac, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Get Clang
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy clang lld
+
+      - name: Install, the way the README says
+        run: |
+          sh install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.blood/toolchains/v$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' package.blood)" >> "$GITHUB_PATH"
+
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+
+      - name: Trace the test pictures, and look for gaps
+        run: |
+          node bench/pictures.mjs bench/pictures
+          mkdir out
+          for p in bench/pictures/*.png; do
+            n=$(basename "$p" .png)
+            pincher "$p" -o "out/$n.svg"
+            pincher "$p" -o "out/$n-small.svg" -c 16 --speck 80 --keep 30
+          done
+          pincher bench/pictures/badge.png -o out/badge-crisp.svg --crisp -c 8
+          node bench/seams.mjs out/*.svg
+
+      - name: One thread draws the same bytes as all of them
+        run: |
+          for p in bench/pictures/*.png; do
+            BLOOD_THREADS=1 pincher "$p" -o one.svg
+            cmp one.svg "out/$(basename "$p" .png).svg"
+          done
+
+      - name: The ad's code
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: ad
+        run: blood pkg fetch && blood check && blood lint
