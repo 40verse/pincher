@@ -9,6 +9,8 @@ const HELP: str = "pincher turns a picture into an SVG
       --speck N     melt regions smaller than N pixels (default 6)
       --keep N      unless they stand out by N (default 8; 2.3 is just visible)
       --shapes N    most shapes to draw (default 150000)
+      --crisp       draw flat colours with one clean line at every edge: for
+                    drawings, logos and small pictures you will enlarge
       --time        say how long each stage took
 "
 
@@ -48,6 +50,10 @@ fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails
         }
         if a == "--time" {
             time = true
+            continue
+        }
+        if a == "--crisp" {
+            o.crisp = true
             continue
         }
         if !a.starts_with("-") {

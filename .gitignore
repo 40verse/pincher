@@ -7,3 +7,8 @@ node_modules/
 pictures/
 race-out/
 /bench/python/
+/ad/art/
+/ad/bin/
+/ad/out/
+/ad/frames/
+/ad/.blood/

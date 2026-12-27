@@ -96,9 +96,12 @@ Pincher has only been built and tested on Linux (x86-64) so far.
 | `--speck N` | melt regions smaller than N pixels | 6 |
 | `--keep N` | unless they stand out by N (2.3 is just visible) | 8 |
 | `--shapes N` | most shapes to draw | 150000 |
+| `--crisp` | flat colours, and one clean line at every edge | off |
 | `--time` | say how long each stage took | off |
 
 Fewer colours and a bigger `--speck` give a smaller, more graphic drawing. For a logo, try `-c 8`.
+
+`--crisp` is for drawings, logos and small pictures that you will enlarge. By default Pincher stays close to the picture, soft edges and grain included, and close up those edges show as fine steps. `--crisp` enlarges a small picture up to four times first, gives every soft pixel to the side it belongs to, and smooths the outlines, so you can go right in. It leaves out grain and soft shading, and takes longer: 1.6 seconds for a 613 by 896 portrait. For a photo, leave it off.
 
 ## How it works
 

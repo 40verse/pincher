@@ -12,6 +12,8 @@ pub struct Options {
     keep: f32 = 8.0,
     /// The most shapes to draw.
     shapes: u64 = 150000,
+    /// Draw it flat, with one clean line at every edge, to be seen up close.
+    crisp: bool = false,
 }
 
 pub struct Drawing {
@@ -27,16 +29,20 @@ pub fn trace(source: Picture, o: Options) -> Drawing needs { std.tasks.Tasks } {
     let spent: [u64; 5] = [0, 0, 0, 0, 0]
     let t = std.perf.now_ns()
     let p = shrink(source, std.num.clamp(o.size, 1, 4000))
+    let k = if o.crisp { room(p) } else { 1 }
+    if o.crisp { p = snap(grow(p, k)) }
     let lab = to_lab(p)
     lap(mut spent, 0, mut t)
     let pal = pick(p, lab, std.num.clamp(o.colours, 1, 256))
-    let tone = sharpen(sort(p, lab, pal), p)
+    if o.crisp { pal = fewer(pal) }
+    let tone = sort(p, lab, pal)
+    tone = if o.crisp { vote(melt(melt(calm(tone, p.w, p.h, pal), p.w, p.h, k, pal), p.w, p.h, k, pal), p.w, p.h) } else { sharpen(tone, p) }
     lap(mut spent, 1, mut t)
-    let r = cut(tone, p.w, p.h, pal, o.speck, o.keep, std.num.max(o.shapes, 1))
+    let r = cut(tone, p.w, p.h, pal, o.speck * k * k, o.keep, std.num.max(o.shapes, 1))
     lap(mut spent, 2, mut t)
-    let mesh = pinch(p, r.of)
+    let mesh = pinch(p, r, pal, SMOOTH, if k > 1 { SOFT } else { 0 })
     lap(mut spent, 3, mut t)
-    let svg = write(p, r, mesh, pal)
+    let svg = write(p, r, mesh, pal, k)
     lap(mut spent, 4, mut t)
     Drawing { svg, shapes: r.len(), colours: pal.l.len(), spent }
 }
@@ -50,8 +56,9 @@ fn lap(mut spent: [u64; 5], i: u64, mut t: u64) {
 /// Shapes of this many pixels or more are painted with an undercoat.
 const BROAD: u64 = 60
 
-/// Writes the regions out, biggest first, in runs of about equal work.
-fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette) -> std.bytes.Bytes needs { std.tasks.Tasks } {
+/// Writes the regions out, biggest first, in runs of about equal work. The
+/// picture is `k` times larger than the drawing should be.
+fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette, k: u64) -> std.bytes.Bytes needs { std.tasks.Tasks } {
     let place: Vec<u32> = Vec.filled(r.of.len(), 0)
     for id in 0..r.len() {
         let a = r.from_[id].to_u64()
@@ -75,7 +82,7 @@ fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette) -> std.bytes.Bytes ne
     }
     let parts = std.tasks.par_map_dynamic(runs, 1, |run| {
         let out = std.bytes.Bytes.with_capacity(65536)
-        let pen = Pen.new()
+        let pen = Pen.new(if k > 1 { CURVE * LOOSE } else { CURVE })
         let patch = Patch { x: [], y: [], ink: [], t: [], mid: [0.0, 0.0, 0.0] }
         let d = std.bytes.Bytes.new()
         for id in run.0..run.1 {
@@ -101,7 +108,7 @@ fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette) -> std.bytes.Bytes ne
     let svg = std.bytes.Bytes.with_capacity(size)
     let w = p.w
     let h = p.h
-    svg.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$w\" height=\"$h\" viewBox=\"0 0 ${w * 10} ${h * 10}\">\n<g fill-rule=\"evenodd\" stroke-width=\"5\" stroke-linejoin=\"round\">\n")
+    svg.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w / k}\" height=\"${h / k}\" viewBox=\"0 0 ${w * 10} ${h * 10}\">\n<g fill-rule=\"evenodd\" stroke-width=\"5\" stroke-linejoin=\"round\">\n")
     if solid {
         svg.push_str("<path fill=\"#")
         svg.push_hex(pack(back.mid).to_u64(), 6, .Lower)
