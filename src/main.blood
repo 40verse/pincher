@@ -1,0 +1,110 @@
+namespace pincher
+
+const HELP: str = "pincher turns a picture into an SVG
+
+  pincher photo.jpg [-o photo.svg] [options]
+
+  -c, --colours N   how many colours to sort into, 1 to 256 (default 64)
+      --size N      long side to work at, in pixels (default 2000)
+      --speck N     melt regions smaller than N pixels (default 6)
+      --keep N      unless they stand out by N (default 8; 2.3 is just visible)
+      --shapes N    most shapes to draw (default 150000)
+      --time        say how long each stage took
+"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { std.tasks.PoolTasks } {
+        try {
+            run()?
+            0
+        } catch {
+            std.sys.IoError { path, kind } => { say("$path: $kind") }
+            Wrong { why } => { say(why) }
+        }
+    } }
+}
+
+fn say(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("pincher: $why")
+    1
+}
+
+@derive(Show)
+struct Wrong { why: str }
+
+fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, Wrong } {
+    let args = std.os.args()
+    let from_ = ""
+    let to = ""
+    let o = Options { }
+    let time = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i = i + 1
+        if a == "-h" || a == "--help" {
+            std.sys.Stdio.write_out(HELP)?
+            return
+        }
+        if a == "--time" {
+            time = true
+            continue
+        }
+        if !a.starts_with("-") {
+            from_ = a
+            continue
+        }
+        if i == args.len() { fail Wrong { why: "$a needs a value" } }
+        let v = args[i].clone()
+        i = i + 1
+        if a == "-o" { to = v } else {
+            let n = std.num.parse_u64(v) ?? 0
+            if n == 0 { fail Wrong { why: "$a needs a whole number above zero, not $v" } }
+            if a == "-c" || a == "--colours" || a == "--colors" { o.colours = n }
+            else if a == "--size" { o.size = n }
+            else if a == "--speck" { o.speck = n }
+            else if a == "--keep" { o.keep = n.to_f32() }
+            else if a == "--shapes" { o.shapes = n }
+            else { fail Wrong { why: "there is no option $a" } }
+        }
+    }
+    if from_ == "" {
+        std.sys.Stdio.write_out(HELP)?
+        return
+    }
+    if to == "" { to = "$from_.svg" }
+    let t = std.perf.now_ns()
+    let raw = std.sys.Fs.read(from_)?
+    let pic = open(raw, from_)?
+    let opened = std.perf.now_ns() - t
+    let d = trace(pic, o)
+    t = std.perf.now_ns()
+    std.sys.Fs.write_atomic(to, d.svg.view_of())?
+    let saved = std.perf.now_ns() - t
+    if time {
+        let names: [str; 5] = ["see", "sort", "clean", "pinch", "write"]
+        let all: u64 = 0
+        for k in 0..5 {
+            all = all + d.spent[k]
+            std.sys.Stdio.eprintln("${names[k]} ${ms(d.spent[k])}")
+        }
+        std.sys.Stdio.eprintln("trace ${ms(all)}, open ${ms(opened)}, save ${ms(saved)}")
+    }
+    std.sys.Stdio.eprintln("$to: ${d.shapes} shapes, ${d.colours} colours, ${d.svg.len() / 1000} kB")
+}
+
+fn ms(ns: u64) -> str { "${ns / 1000000}.${ns / 100000 % 10} ms" }
+
+/// Reads any picture Blood can decode, the right way up.
+fn open(raw: [u8], name: str) -> Picture fails { Wrong } {
+    let i = try { image.decode(raw, .{ max_pixels: 100000000 })? } catch {
+        image.Error.Unsupported => { fail Wrong { why: "$name is not a picture I can read" } }
+        image.Error.Malformed => { fail Wrong { why: "$name is damaged" } }
+        image.Error.PixelLimit { w, h } => { fail Wrong { why: "$name is $w by $h, which is more than 100 million pixels" } }
+    }
+    let image.Image { w, h, pixels } = move i
+    if pixels.len() != w.to_u64() * h.to_u64() * 4 { fail Wrong { why: "$name decoded to an odd size" } }
+    let p = Picture { w: w.to_u64(), h: h.to_u64(), px: move pixels }
+    let way = facing(raw)
+    if way == 1 { p } else { upright(p, way) }
+}

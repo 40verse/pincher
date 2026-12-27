@@ -1,0 +1,173 @@
+namespace pincher
+
+/// What to aim for. The defaults suit most pictures.
+@derive(Copy)
+pub struct Options {
+    colours: u64 = 64,
+    /// Long side of the working picture, in pixels.
+    size: u64 = 2000,
+    /// Regions smaller than this melt away unless they stand out.
+    speck: u64 = 6,
+    /// How different a small region must look to be kept. 2.3 is just visible.
+    keep: f32 = 8.0,
+    /// The most shapes to draw.
+    shapes: u64 = 150000,
+}
+
+pub struct Drawing {
+    svg: std.bytes.Bytes,
+    shapes: u64,
+    colours: u64,
+    /// Nanoseconds spent on each stage: see, sort, clean, pinch, write.
+    spent: [u64; 5],
+}
+
+/// Traces a picture into an SVG.
+pub fn trace(source: Picture, o: Options) -> Drawing needs { std.tasks.Tasks } {
+    let spent: [u64; 5] = [0, 0, 0, 0, 0]
+    let t = std.perf.now_ns()
+    let p = shrink(source, std.num.clamp(o.size, 1, 4000))
+    let lab = to_lab(p)
+    lap(mut spent, 0, mut t)
+    let pal = pick(p, lab, std.num.clamp(o.colours, 1, 256))
+    let tone = sharpen(sort(p, lab, pal), p)
+    lap(mut spent, 1, mut t)
+    let r = cut(tone, p.w, p.h, pal, o.speck, o.keep, std.num.max(o.shapes, 1))
+    lap(mut spent, 2, mut t)
+    let mesh = pinch(p, r.of)
+    lap(mut spent, 3, mut t)
+    let svg = write(p, r, mesh, pal)
+    lap(mut spent, 4, mut t)
+    Drawing { svg, shapes: r.len(), colours: pal.l.len(), spent }
+}
+
+fn lap(mut spent: [u64; 5], i: u64, mut t: u64) {
+    let now = std.perf.now_ns()
+    spent[i] = now - t
+    t = now
+}
+
+/// Shapes of this many pixels or more are painted with an undercoat.
+const BROAD: u64 = 60
+
+/// Writes the regions out, biggest first, in runs of about equal work.
+fn write(p: Picture, r: Regions, mesh: Mesh, pal: Palette) -> std.bytes.Bytes needs { std.tasks.Tasks } {
+    let place: Vec<u32> = Vec.filled(r.of.len(), 0)
+    for id in 0..r.len() {
+        let a = r.from_[id].to_u64()
+        for i in a..r.from_[id + 1].to_u64() { place[r.cells[i].to_u64()] = (i - a).to_u32() }
+    }
+    let runs = Vec.new<(u64, u64)>()
+    let broad: u64 = 0
+    let a: u64 = 0
+    let load: u64 = 0
+    for id in 0..r.len() {
+        let size = (r.from_[id + 1] - r.from_[id]).to_u64()
+        load = load + 12 + size
+        // The big ones come first, in runs of their own.
+        let turn = size >= BROAD && (id + 1 == r.len() || (r.from_[id + 2] - r.from_[id + 1]).to_u64() < BROAD)
+        if turn { broad = runs.len() + 1 }
+        if load > 16000 || turn || id + 1 == r.len() {
+            runs.push((a, id + 1))
+            a = id + 1
+            load = 0
+        }
+    }
+    let parts = std.tasks.par_map_dynamic(runs, 1, |run| {
+        let out = std.bytes.Bytes.with_capacity(65536)
+        let pen = Pen.new()
+        let patch = Patch { x: [], y: [], ink: [], t: [], mid: [0.0, 0.0, 0.0] }
+        let d = std.bytes.Bytes.new()
+        for id in run.0..run.1 {
+            if r.tone[id].to_u64() >= pal.l.len() { continue }
+            let cells = r.cells[r.from_[id].to_u64()..r.from_[id + 1].to_u64()]
+            d.clear()
+            pen.outline(mesh, p.w, cells, place, mut d)
+            if d.is_empty() { continue }
+            patch.load(p, r.of, cells, id.to_u32())
+            shape(mut out, id, d, pack(patch.mid), patch.fit())
+        }
+        out
+    })
+    // The biggest region's colour goes behind everything: where two soft
+    // edges meet, nothing else may show through. A picture with see-through
+    // parts has no such backdrop.
+    let solid = true
+    for t in r.tone { if t.to_u64() >= pal.l.len() { solid = false } }
+    let back = Patch { x: [], y: [], ink: [], t: [], mid: [0.0, 0.0, 0.0] }
+    if solid && r.len() > 0 { back.load(p, r.of, r.cells[0..r.from_[1].to_u64()], 0) }
+    let size: u64 = 400
+    for q in parts { size = size + q.len() }
+    let svg = std.bytes.Bytes.with_capacity(size)
+    let w = p.w
+    let h = p.h
+    svg.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$w\" height=\"$h\" viewBox=\"0 0 ${w * 10} ${h * 10}\">\n<g fill-rule=\"evenodd\" stroke-width=\"5\" stroke-linejoin=\"round\">\n")
+    if solid {
+        svg.push_str("<path fill=\"#")
+        svg.push_hex(pack(back.mid).to_u64(), 6, .Lower)
+        svg.push_str("\" d=\"M0 0H${w * 10}V${h * 10}H0z\"/>\n")
+    }
+    // Big shapes are painted twice. The first time their borders are wide, so
+    // wherever two of them meet, a neighbour's colour lies under the seam.
+    svg.push_str("<defs><g id=\"b\">\n")
+    for i in 0..broad { svg.push_bytes(parts[i]) }
+    svg.push_str("</g></defs>\n<use href=\"#b\" stroke-width=\"30\"/>\n<use href=\"#b\"/>\n")
+    for i in broad..parts.len() { svg.push_bytes(parts[i]) }
+    svg.push_str("</g>\n</svg>\n")
+    svg
+}
+
+/// One region: its blend if it has one, then its outline. The thin stroke in
+/// the same paint covers the seam a renderer's soft edges would leave.
+fn shape(mut out: std.bytes.Bytes, id: u64, d: std.bytes.Bytes, flat: u32, paint: Paint) {
+    match paint {
+        .Flat => { }
+        .Line { x0, y0, x1, y1, c0, c1 } => {
+            out.push_str("<linearGradient id=\"g$id\" gradientUnits=\"userSpaceOnUse\" x1=\"${tenth(x0)}\" y1=\"${tenth(y0)}\" x2=\"${tenth(x1)}\" y2=\"${tenth(y1)}\">")
+            stop(mut out, 0, c0)
+            stop(mut out, 1000, c1)
+            out.push_str("</linearGradient>")
+        }
+        .Ring { x, y, r0, r1, c0, c1 } => {
+            out.push_str("<radialGradient id=\"g$id\" gradientUnits=\"userSpaceOnUse\" cx=\"${tenth(x)}\" cy=\"${tenth(y)}\" r=\"${tenth(r1)}\">")
+            stop(mut out, (r0 / r1 * 1000.0 + 0.5).to_u64(), c0)
+            stop(mut out, 1000, c1)
+            out.push_str("</radialGradient>")
+        }
+    }
+    let blend = if paint is .Flat { false } else { true }
+    out.push_str("<path fill=\"")
+    ink(mut out, id, flat, blend)
+    out.push_str("\" stroke=\"")
+    ink(mut out, id, flat, blend)
+    out.push_str("\" d=\"")
+    out.push_bytes(d)
+    out.push_str("\"/>\n")
+}
+
+fn ink(mut out: std.bytes.Bytes, id: u64, flat: u32, blend: bool) {
+    if blend {
+        out.push_str("url(#g")
+        out.push_u64(id)
+        out.push_byte(41)
+    } else {
+        out.push_byte(35)
+        out.push_hex(flat.to_u64(), 6, .Lower)
+    }
+}
+
+fn stop(mut out: std.bytes.Bytes, at: u64, colour: u32) {
+    out.push_str("<stop offset=\"")
+    if at >= 1000 { out.push_byte(49) } else {
+        out.push_byte(46)
+        out.push_byte(48 + (at / 100).to_u8())
+        out.push_byte(48 + (at / 10 % 10).to_u8())
+        out.push_byte(48 + (at % 10).to_u8())
+    }
+    out.push_str("\" stop-color=\"#")
+    out.push_hex(colour.to_u64(), 6, .Lower)
+    out.push_str("\"/>")
+}
+
+@inline
+fn tenth(v: f32) -> i64 { std.f32.floor(v * 10.0 + 0.5).to_i64() }

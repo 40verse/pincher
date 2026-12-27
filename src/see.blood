@@ -1,0 +1,86 @@
+namespace pincher
+
+/// A picture held as four bytes a pixel: red, green, blue, opacity.
+pub struct Picture {
+    w: u64,
+    h: u64,
+    px: Vec<u8>,
+}
+
+/// Rows given to one job. It never depends on the number of threads, so the
+/// work splits the same way everywhere and the file comes out the same.
+const BAND: u64 = 16
+
+/// Shrinks a picture until its long side is `long`. Never grows one: made-up
+/// pixels would only be traced into made-up shapes.
+pub fn shrink(p: Picture, long: u64) -> Picture needs { std.tasks.Tasks } {
+    let side = std.num.max(p.w, p.h)
+    if side <= long { return Picture { w: p.w, h: p.h, px: p.px.clone() } }
+    let w = std.num.max((p.w * long + side / 2) / side, 1)
+    let h = std.num.max((p.h * long + side / 2) / side, 1)
+    let rx = p.w.to_f32() / w.to_f32()
+    let ry = p.h.to_f32() / h.to_f32()
+    let px: Vec<u8> = Vec.filled(w * h * 4, 0)
+    std.tasks.par_for_chunks_mut(mut px, w * 4, |y, mut o| {
+        let y0 = y.to_f32() * ry
+        let y1 = y0 + ry
+        for x in 0..w {
+            let x0 = x.to_f32() * rx
+            let x1 = x0 + rx
+            let sum: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+            for sy in y0.to_u64()..std.num.min(std.f32.ceil(y1).to_u64(), p.h) {
+                let tall = std.f32.min(sy.to_f32() + 1.0, y1) - std.f32.max(sy.to_f32(), y0)
+                for sx in x0.to_u64()..std.num.min(std.f32.ceil(x1).to_u64(), p.w) {
+                    let i = (sy * p.w + sx) * 4
+                    let area = tall * (std.f32.min(sx.to_f32() + 1.0, x1) - std.f32.max(sx.to_f32(), x0))
+                    let solid = area * p.px[i + 3].to_f32()
+                    for c in 0..3 { sum[c] = sum[c] + solid * p.px[i + c].to_f32() }
+                    sum[3] = sum[3] + solid
+                    sum[4] = sum[4] + area
+                }
+            }
+            for c in 0..3 { o[x * 4 + c] = (sum[c] / std.f32.max(sum[3], 1.0e-6) + 0.5).to_u8() }
+            o[x * 4 + 3] = (sum[3] / std.f32.max(sum[4], 1.0e-6) + 0.5).to_u8()
+        }
+    })
+    Picture { w, h, px }
+}
+
+/// Turns pixels into CIELAB, where distance matches what the eye sees. Each
+/// row of the result is a row of lightness, then two rows of colour.
+fn to_lab(p: Picture) -> Vec<f32> needs { std.tasks.Tasks } {
+    let light = Vec.with_capacity<f32>(256)
+    for i in 0..256 {
+        let v = i.to_f32() / 255.0
+        light.push(if v > 0.04045 { std.f32.pow((v + 0.055) / 1.055, 2.4) } else { v / 12.92 })
+    }
+    let root = Vec.with_capacity<f32>(4100)
+    for i in 0..4100 {
+        let v = i.to_f32() / 4096.0
+        root.push(if v > 0.008856 { std.f32.cbrt(v) } else { 7.787 * v + 16.0 / 116.0 })
+    }
+    let w = p.w
+    let lab: Vec<f32> = Vec.filled(w * p.h * 3, 0.0)
+    std.tasks.par_for_chunks_mut(mut lab, w * 3, |y, mut o| {
+        for x in 0..w {
+            let i = (y * w + x) * 4
+            let r = light[p.px[i].to_u64()]
+            let g = light[p.px[i + 1].to_u64()]
+            let b = light[p.px[i + 2].to_u64()]
+            let fx = curve(root, (r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047)
+            let fy = curve(root, r * 0.2126 + g * 0.7152 + b * 0.0722)
+            let fz = curve(root, (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883)
+            o[x] = 116.0 * fy - 16.0
+            o[w + x] = 500.0 * (fx - fy)
+            o[2 * w + x] = 200.0 * (fy - fz)
+        }
+    })
+    lab
+}
+
+@inline
+fn curve(root: [f32], v: f32) -> f32 {
+    let t = v * 4096.0
+    let i = t.to_u64()
+    root[i] + (root[i + 1] - root[i]) * (t - i.to_f32())
+}

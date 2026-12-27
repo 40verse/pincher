@@ -1,0 +1,243 @@
+namespace pincher
+
+/// What a region is filled with: one colour, or a blend from `c0` to `c1`
+/// along a line or out from a centre.
+@derive(Copy)
+enum Paint {
+    Flat,
+    Line { x0: f32, y0: f32, x1: f32, y1: f32, c0: u32, c1: u32 },
+    Ring { x: f32, y: f32, r0: f32, r1: f32, c0: u32, c1: u32 },
+}
+
+/// A region's pixels, ready to be fitted. Reused from region to region.
+struct Patch {
+    x: Vec<f32>,
+    y: Vec<f32>,
+    ink: Vec<f32>,
+    t: Vec<f32>,
+    mid: [f32; 3],
+}
+
+/// Loads a region. A pixel on its edge is already part neighbour, so those
+/// are left out when there are enough others. A huge region is judged on an
+/// even sample: its colour does not need half a million opinions.
+fn Patch.load(mut s: Patch, p: Picture, of: [u32], cells: [u32], id: u32) {
+    let w = p.w
+    let step = cells.len() / SAMPLE + 1
+    for all in 0..2 {
+        s.x.clear()
+        s.y.clear()
+        s.ink.clear()
+        let at: u64 = 0
+        while at < cells.len() {
+            let i = cells[at].to_u64()
+            at = at + step
+            let x = i % w
+            let y = i / w
+            if all == 0 {
+                if x == 0 || y == 0 || x == w - 1 || y == p.h - 1 { continue }
+                if of[i - 1] != id || of[i + 1] != id || of[i - w] != id || of[i + w] != id { continue }
+            }
+            s.x.push(x.to_f32())
+            s.y.push(y.to_f32())
+            for k in 0..3 { s.ink.push(p.px[i * 4 + k].to_f32()) }
+        }
+        if s.x.len() >= 6 { break }
+    }
+    let sum: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..s.x.len() { for k in 0..3 { sum[k] = sum[k] + s.ink[i * 3 + k].to_f64() } }
+    for k in 0..3 { s.mid[k] = (sum[k] / s.x.len().to_f64()).to_f32() }
+}
+
+const SAMPLE: u64 = 20000
+
+/// Fewer pixels than this cannot tell a blend from chance.
+const FEW: u64 = 12
+
+/// The best fill for the loaded region. A blend has to earn its place: it
+/// must beat the flat colour overall and on most of the pixels.
+fn Patch.fit(mut s: Patch) -> Paint {
+    let n = s.x.len()
+    if n < FEW { return .Flat }
+    let m = n.to_f64()
+    let mx: f64 = 0.0
+    let my: f64 = 0.0
+    for i in 0..n {
+        mx = mx + s.x[i].to_f64()
+        my = my + s.y[i].to_f64()
+    }
+    mx = mx / m
+    my = my / m
+    // Sums about the centre: position, colour against position, and the
+    // squared distance the round fit needs.
+    let uu: f64 = 0.0
+    let uv: f64 = 0.0
+    let vv: f64 = 0.0
+    let cu: [f64; 3] = [0.0, 0.0, 0.0]
+    let cv: [f64; 3] = [0.0, 0.0, 0.0]
+    let q1: f64 = 0.0
+    let q2: f64 = 0.0
+    let uq: f64 = 0.0
+    let vq: f64 = 0.0
+    let g1: f64 = 0.0
+    let gu: f64 = 0.0
+    let gv: f64 = 0.0
+    let gq: f64 = 0.0
+    for i in 0..n {
+        let u = s.x[i].to_f64() - mx
+        let v = s.y[i].to_f64() - my
+        uu = uu + u * u
+        uv = uv + u * v
+        vv = vv + v * v
+        for k in 0..3 {
+            let c = (s.ink[i * 3 + k] - s.mid[k]).to_f64()
+            cu[k] = cu[k] + c * u
+            cv[k] = cv[k] + c * v
+        }
+        let q = u * u + v * v
+        let g = 0.299 * s.ink[i * 3].to_f64() + 0.587 * s.ink[i * 3 + 1].to_f64() + 0.114 * s.ink[i * 3 + 2].to_f64()
+        q1 = q1 + q
+        q2 = q2 + q * q
+        uq = uq + u * q
+        vq = vq + v * q
+        g1 = g1 + g
+        gu = gu + g * u
+        gv = gv + g * v
+        gq = gq + g * q
+    }
+    let det = uu * vv - uv * uv
+    if !(det > 1.0e-6) { return .Flat }
+    // The direction that explains the most colour change.
+    let muu: f64 = 0.0
+    let muv: f64 = 0.0
+    let mvv: f64 = 0.0
+    for k in 0..3 {
+        muu = muu + cu[k] * cu[k]
+        muv = muv + cu[k] * cv[k]
+        mvv = mvv + cv[k] * cv[k]
+    }
+    let a00 = (vv * muu - uv * muv) / det
+    let a01 = (vv * muv - uv * mvv) / det
+    let a10 = (uu * muv - uv * muu) / det
+    let a11 = (uu * mvv - uv * muv) / det
+    let half = (a00 + a11) / 2.0
+    let lam = half + std.f64.sqrt(std.f64.max(half * half - (a00 * a11 - a01 * a10), 0.0))
+    let dx = if std.f64.abs(a01) > 1.0e-12 { a01 } else if std.f64.abs(a10) > 1.0e-12 { lam - a11 } else if a00 >= a11 { 1.0 } else { 0.0 }
+    let dy = if std.f64.abs(a01) > 1.0e-12 { lam - a00 } else if std.f64.abs(a10) > 1.0e-12 { a10 } else if a00 >= a11 { 0.0 } else { 1.0 }
+    let len = std.f64.sqrt(dx * dx + dy * dy)
+    if !(len > 0.0) { return .Flat }
+    dx = dx / len
+    dy = dy / len
+    s.t.clear()
+    for i in 0..n { s.t.push(((s.x[i].to_f64() - mx) * dx + (s.y[i].to_f64() - my) * dy).to_f32()) }
+    let line = s.blend()
+    // Brightness as a bowl, a + bu + cv + d(uu + vv), has its centre where
+    // the bowl does. Solved with a already taken out.
+    let qq = q2 - q1 * q1 / m
+    let gr = gq - q1 * g1 / m
+    let whole = uu * (vv * qq - vq * vq) - uv * (uv * qq - vq * uq) + uq * (uv * vq - vv * uq)
+    let bowl = (uu * (vv * gr - gv * vq) - uv * (uv * gr - gv * uq) + gu * (uv * vq - vv * uq)) / whole
+    if std.f64.abs(whole) > 1.0e-6 && std.f64.abs(bowl) > 1.0e-7 {
+        let b = (gu * (vv * qq - vq * vq) - uv * (gv * qq - vq * gr) + uq * (gv * vq - vv * gr)) / whole
+        let c = (uu * (gv * qq - vq * gr) - gu * (uv * qq - vq * uq) + uq * (uv * gr - gv * uq)) / whole
+        let rx = mx - b / (2.0 * bowl)
+        let ry = my - c / (2.0 * bowl)
+        for i in 0..n {
+            let u = s.x[i].to_f64() - rx
+            let v = s.y[i].to_f64() - ry
+            s.t[i] = std.f64.sqrt(u * u + v * v).to_f32()
+        }
+        let ring = s.blend()
+        if ring.miss < line.miss {
+            // Pixel centres sit half a pixel in from their corner.
+            return .Ring { x: rx.to_f32() + 0.5, y: ry.to_f32() + 0.5, r0: ring.t0, r1: ring.t1, c0: ring.c0, c1: ring.c1 }
+        }
+    }
+    if line.miss == std.f32.MAX { return .Flat }
+    .Line {
+        x0: (mx + dx * line.t0.to_f64()).to_f32() + 0.5, y0: (my + dy * line.t0.to_f64()).to_f32() + 0.5,
+        x1: (mx + dx * line.t1.to_f64()).to_f32() + 0.5, y1: (my + dy * line.t1.to_f64()).to_f32() + 0.5,
+        c0: line.c0, c1: line.c1,
+    }
+}
+
+/// One way of blending, and how far it misses the region's real pixels.
+@derive(Copy)
+struct Blend {
+    t0: f32,
+    t1: f32,
+    c0: u32,
+    c1: u32,
+    miss: f32,
+}
+
+/// Fits colour against `t` and tests the result as it will be painted, with
+/// ends rounded to real colours.
+fn Patch.blend(s: Patch) -> Blend {
+    let none = Blend { t0: 0.0, t1: 0.0, c0: 0, c1: 0, miss: std.f32.MAX }
+    let n = s.t.len()
+    let t0 = s.t[0]
+    let t1 = t0
+    let sum: f64 = 0.0
+    for t in s.t {
+        t0 = std.f32.min(t0, t)
+        t1 = std.f32.max(t1, t)
+        sum = sum + t.to_f64()
+    }
+    if !(t1 - t0 > 0.5) { return none }
+    let mid = (sum / n.to_f64()).to_f32()
+    let tt: f64 = 0.0
+    let ct: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..n {
+        let t = (s.t[i] - mid).to_f64()
+        tt = tt + t * t
+        for k in 0..3 { ct[k] = ct[k] + t * (s.ink[i * 3 + k] - s.mid[k]).to_f64() }
+    }
+    if !(tt > 1.0e-6) { return none }
+    // The ends may not be much lighter or darker than anything really there.
+    let e0: [f32; 3] = [0.0, 0.0, 0.0]
+    let e1: [f32; 3] = [0.0, 0.0, 0.0]
+    for k in 0..3 {
+        let lo: f32 = 255.0
+        let hi: f32 = 0.0
+        for i in 0..n {
+            lo = std.f32.min(lo, s.ink[i * 3 + k])
+            hi = std.f32.max(hi, s.ink[i * 3 + k])
+        }
+        let slope = (ct[k] / tt).to_f32()
+        let over = (hi - lo) * OVER
+        e0[k] = whole(std.f32.clamp(s.mid[k] + slope * (t0 - mid), lo - over, hi + over))
+        e1[k] = whole(std.f32.clamp(s.mid[k] + slope * (t1 - mid), lo - over, hi + over))
+    }
+    let flat: f64 = 0.0
+    let miss: f64 = 0.0
+    let wins: u64 = 0
+    for i in 0..n {
+        let u = (s.t[i] - t0) / (t1 - t0)
+        let f: f32 = 0.0
+        let b: f32 = 0.0
+        for k in 0..3 {
+            let p = s.ink[i * 3 + k] - s.mid[k]
+            let q = s.ink[i * 3 + k] - e0[k] - (e1[k] - e0[k]) * u
+            f = f + p * p
+            b = b + q * q
+        }
+        flat = flat + f.to_f64()
+        miss = miss + b.to_f64()
+        if b < f { wins = wins + 1 }
+    }
+    if !(flat - miss > EARN * EARN * 3.0 * n.to_f64()) || wins * 10 < n * 6 { return none }
+    Blend { t0, t1, c0: pack(e0), c1: pack(e1), miss: miss.to_f32() }
+}
+
+/// How far past the real colours a blend may end, as a share of their range.
+const OVER: f32 = 0.1
+
+/// How much closer, in colour steps out of 255, a blend must get.
+const EARN: f64 = 0.1
+
+@inline
+fn whole(v: f32) -> f32 { std.f32.floor(std.f32.clamp(v, 0.0, 255.0) + 0.5) }
+
+@inline
+fn pack(c: [f32; 3]) -> u32 { (whole(c[0]).to_u32() << 16) | (whole(c[1]).to_u32() << 8) | whole(c[2]).to_u32() }

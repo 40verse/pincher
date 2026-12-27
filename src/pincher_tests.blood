@@ -1,0 +1,229 @@
+namespace pincher
+
+/// A picture from a rule: `at(x, y)` gives red, green, blue, opacity.
+fn paint(w: u64, h: u64, at: (u64, u64) -> [u8; 4]) -> Picture {
+    let px = Vec.with_capacity<u8>(w * h * 4)
+    for y in 0..h { for x in 0..w {
+        let c = at(x, y)
+        for k in 0..4 { px.push(c[k]) }
+    } }
+    Picture { w, h, px }
+}
+
+fn drawn(p: Picture, o: Options) -> str needs { std.tasks.Tasks } {
+    let d = trace(p, o)
+    std.text.from_utf8(d.svg.view_of().to_vec()) ?? "not text"
+}
+
+/// The area inside every outline together: 2000 for each pixel.
+fn covered(p: Picture, o: Options) -> i64 needs { std.tasks.Tasks } {
+    let lab = to_lab(p)
+    let pal = pick(p, lab, o.colours)
+    let r = cut(sort(p, lab, pal), p.w, p.h, pal, o.speck, o.keep, o.shapes)
+    let mesh = pinch(p, r.of)
+    let place: Vec<u32> = Vec.filled(r.of.len(), 0)
+    for id in 0..r.len() { for i in r.from_[id]..r.from_[id + 1] { place[r.cells[i.to_u64()].to_u64()] = i - r.from_[id] } }
+    let pen = Pen.new()
+    let sum: i64 = 0
+    for id in 0..r.len() {
+        let d = std.bytes.Bytes.new()
+        pen.outline(mesh, p.w, r.cells[r.from_[id].to_u64()..r.from_[id + 1].to_u64()], place, mut d)
+        sum = sum + area(d.view_of())
+    }
+    sum
+}
+
+/// Reads path data back the way a browser would and measures it. The result is
+/// ten times what a straight-line sum would give, to keep curves exact.
+fn area(d: [u8]) -> i64 {
+    let sum: i64 = 0
+    let start: [i64; 2] = [0, 0]
+    // Where we are, then up to three points still being read.
+    let p: [i64; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    let got: u64 = 0
+    let op: u8 = 0
+    let i: u64 = 0
+    while i < d.len() {
+        if d[i] >= 97 {
+            op = d[i]
+            i = i + 1
+            if op == 122 {
+                sum = sum + 10 * cross(p[0], p[1], start[0], start[1])
+                p[0] = start[0]
+                p[1] = start[1]
+            }
+            continue
+        }
+        if d[i] == 32 {
+            i = i + 1
+            continue
+        }
+        let less = d[i] == 45
+        if less { i = i + 1 }
+        let n: i64 = 0
+        while i < d.len() && d[i] >= 48 && d[i] <= 57 {
+            n = n * 10 + (d[i] - 48).to_i64()
+            i = i + 1
+        }
+        p[got + 2] = p[got % 2] + if less { 0 - n } else { n }
+        got = got + 1
+        if got < if op == 99 { 6 } else { 2 } { continue }
+        if op == 99 {
+            sum = sum + 6 * cross(p[0], p[1], p[2], p[3]) + 3 * cross(p[0], p[1], p[4], p[5]) + cross(p[0], p[1], p[6], p[7])
+            sum = sum + 3 * cross(p[2], p[3], p[4], p[5]) + 3 * cross(p[2], p[3], p[6], p[7]) + 6 * cross(p[4], p[5], p[6], p[7])
+        } else if op == 108 { sum = sum + 10 * cross(p[0], p[1], p[2], p[3]) }
+        p[0] = p[got]
+        p[1] = p[got + 1]
+        if op == 109 { start = [p[0], p[1]] }
+        got = 0
+    }
+    sum
+}
+
+fn cross(ax: i64, ay: i64, bx: i64, by: i64) -> i64 { ax * by - bx * ay }
+
+fn rough(x: u64, y: u64, seed: u64) -> [u8; 4] {
+    let s = next((x * 7919 + y * 104729 + seed * 15485863 + 1).to_u32())
+    [(s & 192).to_u8(), ((s >> 8) & 192).to_u8(), ((s >> 16) & 128).to_u8(), 255]
+}
+
+test "one flat colour is one shape in that colour" { provide { std.tasks.PoolTasks } {
+    let s = drawn(paint(40, 30, |_x, _y| { [12, 34, 56, 255] }), Options { })
+    assert s.contains("viewBox=\"0 0 400 300\"")
+    assert s.contains("fill=\"#0c2238\"")
+} }
+
+test "a see-through picture draws nothing" { provide { std.tasks.PoolTasks } {
+    let s = drawn(paint(20, 20, |_x, _y| { [255, 0, 0, 0] }), Options { })
+    assert !s.contains("<path")
+} }
+
+test "see-through parts stay see-through" { provide { std.tasks.PoolTasks } {
+    let s = drawn(paint(40, 40, |x, _y| { if x < 20 { [200, 30, 30, 255] } else { [0, 0, 0, 0] } }), Options { })
+    assert s.contains("fill=\"#c81e1e\"")
+    assert !s.contains("M0 0H")
+} }
+
+test "the shapes cover every pixel exactly once" { provide { std.tasks.PoolTasks } {
+    for seed in 0..24 {
+        let w = 1 + seed * 5 % 37
+        let h = 1 + seed * 11 % 29
+        let p = paint(w, h, |x, y| { rough(x, y, seed) })
+        assert covered(p, Options { colours: 12, speck: 1 + seed % 4 }) == (w * h * 2000).to_i64()
+    }
+} }
+
+test "neighbours agree on long curved edges" { provide { std.tasks.PoolTasks } {
+    for seed in 1..9 {
+        let p = paint(150, 110, |x, y| {
+            let ring = ((x * x + y * y * 2) / (300 + seed * 70)) % 3
+            let slab = (x * seed + y * 5) / 90 % 2
+            [(ring * 90).to_u8(), (slab * 200).to_u8(), 60, 255]
+        })
+        assert covered(p, Options { }) == 150 * 110 * 2000
+    }
+} }
+
+test "a speck never bridges two regions" { provide { std.tasks.PoolTasks } {
+    // The speck at 15 touches the left half and a stray pixel of the same
+    // colour, which itself melts into the right half.
+    let p = paint(40, 30, |x, y| {
+        let v: u8 = if y == 15 && x == 20 { 104 } else if y == 15 && x == 21 { 100 } else if x < 21 { 100 } else { 107 }
+        [v, v, v, 255]
+    })
+    let d = trace(p, Options { })
+    assert d.shapes == 2
+} }
+
+test "a disc is drawn with a few true curves" { provide { std.tasks.PoolTasks } {
+    let p = paint(120, 120, |x, y| {
+        let dx = x.to_f32() - 60.0
+        let dy = y.to_f32() - 60.0
+        let t = std.f32.clamp(45.5 - std.f32.sqrt(dx * dx + dy * dy), 0.0, 1.0)
+        let v = (20.0 + 200.0 * t).to_u8()
+        [v, v, 40, 255]
+    })
+    let d = trace(p, Options { })
+    assert d.shapes == 2
+    let s = drawn(p, Options { })
+    assert s.len() < 1200
+} }
+
+test "the picture keeps its corners" { provide { std.tasks.PoolTasks } {
+    for seed in 0..6 {
+        // A small patch in each corner invites a curve across it.
+        let far = 4 + seed
+        let p = paint(60, 50, |x, y| { if std.num.min(x, 59 - x) + std.num.min(y, 49 - y) < far { [200, 40, 40, 255] } else { [30, 30, 90, 255] } })
+        assert covered(p, Options { }) == 60 * 50 * 2000
+    }
+} }
+
+test "a staircase becomes the line it stands for" { provide { std.tasks.PoolTasks } {
+    let p = paint(200, 60, |x, y| { if y * 10 > x + 150 { [20, 20, 20, 255] } else { [240, 240, 240, 255] } })
+    let s = drawn(p, Options { })
+    assert s.len() < 700
+} }
+
+test "a thin soft line stays one clean line" { provide { std.tasks.PoolTasks } {
+    // Two pixels wide, slanted, soft on both sides, as a pen would leave it.
+    let p = paint(160, 120, |x, y| {
+        let off = std.f32.abs((x.to_f32() - 20.0) * 0.6 - (y.to_f32() - 15.0) * 0.8)
+        let t = if x < 25 || x > 135 { 0.0 } else { std.f32.clamp(1.5 - off, 0.0, 1.0) }
+        let v = (240.0 - 200.0 * t).to_u8()
+        [v, v, v, 255]
+    })
+    let d = trace(p, Options { })
+    assert d.shapes <= 4
+    assert d.svg.len() < 1600
+    assert covered(p, Options { }) == 160 * 120 * 2000
+} }
+
+test "a photo is turned the way its note says" {
+    // "Exif", then one entry, 274, in each byte order.
+    let low: Vec<u8> = [255, 216, 255, 225, 0, 34, 69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0]
+    let high: Vec<u8> = [255, 216, 255, 225, 0, 34, 69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, 8, 0, 0]
+    assert facing(low) == 6
+    assert facing(high) == 8
+    // Cut short anywhere, it says upright or the true answer, and never fails.
+    for n in 0..low.len() {
+        let got = facing(low[0..n])
+        assert got == 1 || got == 6
+    }
+    let p = paint(3, 2, |x, y| { [(y * 3 + x).to_u8(), 0, 0, 255] })
+    let want: [[u8; 6]; 8] = [[0, 1, 2, 3, 4, 5], [2, 1, 0, 5, 4, 3], [5, 4, 3, 2, 1, 0], [3, 4, 5, 0, 1, 2], [0, 3, 1, 4, 2, 5], [3, 0, 4, 1, 5, 2], [5, 2, 4, 1, 3, 0], [2, 5, 1, 4, 0, 3]]
+    for way in 1..9 {
+        let q = upright(p, way.to_u8())
+        assert q.w == if way >= 5 { 2 } else { 3 }
+        for i in 0..6 { assert q.px[i * 4] == want[way - 1][i] }
+    }
+}
+
+test "a single pixel works" { provide { std.tasks.PoolTasks } {
+    assert covered(paint(1, 1, |_x, _y| { [9, 9, 9, 255] }), Options { }) == 2000
+} }
+
+test "a speck that stands out is kept and a faint one melts" { provide { std.tasks.PoolTasks } {
+    let loud = drawn(paint(30, 30, |x, y| { if x == 10 && y == 10 { [255, 255, 255, 255] } else { [20, 20, 20, 255] } }), Options { })
+    let faint = drawn(paint(30, 30, |x, y| { if x == 10 && y == 10 { [24, 24, 24, 255] } else { [20, 20, 20, 255] } }), Options { })
+    assert loud.contains("#ffffff")
+    assert !faint.contains("#181818")
+} }
+
+test "a smooth ramp becomes one blend, not a stack of bands" { provide { std.tasks.PoolTasks } {
+    let s = drawn(paint(200, 60, |x, _y| { [(40 + x).to_u8(), 60, 120, 255] }), Options { colours: 1 })
+    assert s.contains("<linearGradient")
+} }
+
+test "the shape budget holds" { provide { std.tasks.PoolTasks } {
+    let p = paint(120, 120, |x, y| { rough(x, y, 3) })
+    let d = trace(p, Options { colours: 16, shapes: 300 })
+    assert d.shapes <= 300
+} }
+
+test "shrinking keeps the proportions and never grows a picture" { provide { std.tasks.PoolTasks } {
+    let p = paint(100, 50, |_x, _y| { [100, 100, 100, 255] })
+    let half = shrink(p, 50)
+    let same = shrink(p, 500)
+    assert half.w == 50 && half.h == 25 && half.px[0] == 100
+    assert same.w == 100 && same.h == 50
+} }

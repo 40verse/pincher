@@ -1,0 +1,49 @@
+namespace pincher
+
+/// Phones save a photo however the sensor lay and add a note saying which way
+/// is up. Finds that note in a JPEG: 1 to 8, where 1 is upright already.
+fn facing(raw: [u8]) -> u8 {
+    if big(raw, 0) != 65496 { return 1 }
+    let i: u64 = 2
+    // Every block before the pixels says how long it is.
+    while i + 4 <= raw.len() && raw[i] == 255 && raw[i + 1] != 218 {
+        // The note is in the block that starts "Exif".
+        if raw[i + 1] == 225 && big(raw, i + 4) == 17784 && big(raw, i + 6) == 26982 {
+            let base = i + 10
+            let flip = big(raw, base) == 18761
+            let list = base + if flip { small(raw, base + 4) + small(raw, base + 6) * 65536 } else { big(raw, base + 4) * 65536 + big(raw, base + 6) }
+            for k in 0..if flip { small(raw, list) } else { big(raw, list) } {
+                let at = list + 2 + k * 12
+                if at >= raw.len() { break }
+                if (if flip { small(raw, at) } else { big(raw, at) }) != 274 { continue }
+                let v = if flip { small(raw, at + 8) } else { big(raw, at + 8) }
+                return if v >= 1 && v <= 8 { v.to_u8() } else { 1 }
+            }
+        }
+        i = i + 2 + std.num.max(big(raw, i + 2), 2)
+    }
+    1
+}
+
+/// Two bytes as a number, high byte first. Past the end counts as zero.
+fn big(raw: [u8], i: u64) -> u64 { if i + 1 < raw.len() { raw[i].to_u64() * 256 + raw[i + 1].to_u64() } else { 0 } }
+
+/// The same with the low byte first.
+fn small(raw: [u8], i: u64) -> u64 { if i + 1 < raw.len() { raw[i + 1].to_u64() * 256 + raw[i].to_u64() } else { 0 } }
+
+/// The picture the right way up.
+fn upright(p: Picture, way: u8) -> Picture {
+    let turned = way >= 5
+    let w = if turned { p.h } else { p.w }
+    let h = if turned { p.w } else { p.h }
+    let px: Vec<u8> = Vec.with_capacity(p.px.len())
+    for y in 0..h { for x in 0..w {
+        let a = if turned { y } else { x }
+        let b = if turned { x } else { y }
+        let sx = if way == 2 || way == 3 || way == 7 || way == 8 { p.w - 1 - a } else { a }
+        let sy = if way == 3 || way == 4 || way == 6 || way == 7 { p.h - 1 - b } else { b }
+        let i = (sy * p.w + sx) * 4
+        for c in 0..4 { px.push(p.px[i + c]) }
+    } }
+    Picture { w, h, px }
+}

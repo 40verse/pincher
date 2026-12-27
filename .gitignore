@@ -3,3 +3,7 @@
 /.blood/
 *.svg
 !/art/*.svg
+node_modules/
+pictures/
+race-out/
+/bench/python/
