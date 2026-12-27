@@ -1,0 +1,314 @@
+namespace pincher
+
+/// How many times larger a picture is drawn while its edges are being found.
+fn room(p: Picture) -> u64 { std.num.clamp(4000 / std.num.max(std.num.max(p.w, p.h), 1), 1, 4) }
+
+/// Enlarges a picture `k` times along smooth curves: a cubic B-spline, which
+/// takes the grain out on the way. See-through pixels lend no colour.
+fn grow(p: Picture, k: u64) -> Picture needs { std.tasks.Tasks } {
+    // The say each of four pixels in a row has, for every place between two.
+    let say = Vec.with_capacity<f32>(k * 4)
+    for i in 0..k {
+        let t = (i.to_f32() + 0.5) / k.to_f32() + 0.5
+        if t >= 1.0 { t = t - 1.0 }
+        let s = 1.0 - t
+        say.push(s * s * s / 6.0)
+        say.push((3.0 * t * t * t - 6.0 * t * t + 4.0) / 6.0)
+        say.push((3.0 * s * s * s - 6.0 * s * s + 4.0) / 6.0)
+        say.push(t * t * t / 6.0)
+    }
+    let w = p.w * k
+    let h = p.h * k
+    let wide: Vec<f32> = Vec.filled(w * p.h * 4, 0.0)
+    std.tasks.par_for_chunks_mut(mut wide, w * 4, |y, mut o| { for x in 0..w { for n in 0..4 {
+        let i = (y * p.w + beside(x, k, n, p.w)) * 4
+        let solid = say[x % k * 4 + n] * p.px[i + 3].to_f32() / 255.0
+        for c in 0..3 { o[x * 4 + c] = o[x * 4 + c] + solid * p.px[i + c].to_f32() }
+        o[x * 4 + 3] = o[x * 4 + 3] + solid
+    } } })
+    let px: Vec<u8> = Vec.filled(w * h * 4, 0)
+    std.tasks.par_for_chunks_mut(mut px, w * 4, |y, mut o| {
+        let row: [u64; 4] = [0, 0, 0, 0]
+        for n in 0..4 { row[n] = beside(y, k, n, p.h) * w * 4 }
+        for x in 0..w {
+            let sum: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            for n in 0..4 { for c in 0..4 { sum[c] = sum[c] + say[y % k * 4 + n] * wide[row[n] + x * 4 + c] } }
+            for c in 0..3 { o[x * 4 + c] = std.f32.min(sum[c] / std.f32.max(sum[3], 1.0e-6) + 0.5, 255.0).to_u8() }
+            o[x * 4 + 3] = std.f32.min(sum[3] * 255.0 + 0.5, 255.0).to_u8()
+        }
+    })
+    Picture { w, h, px }
+}
+
+/// The `n`th of the four pixels round place `x` of a line of `many` pixels
+/// drawn `k` times larger.
+@inline
+fn beside(x: u64, k: u64, n: u64, many: u64) -> u64 {
+    // Counted from two pixels before the line, so nothing goes below zero.
+    let at = (2 * x + 1 + k) / (2 * k) + n
+    std.num.min(std.num.max(at, 2) - 2, many - 1)
+}
+
+/// Rounds of snapping. Each moves an edge's two sides one pixel closer.
+const SNAPS: u64 = 12
+
+/// Makes every edge a clean step. An edge in a picture is a few mixed pixels.
+/// Each takes the colour of its lightest or its darkest neighbour, whichever
+/// is more like it, until the two sides meet. No new colour is ever made.
+fn snap(p: Picture) -> Picture needs { std.tasks.Tasks } {
+    let w = p.w
+    let h = p.h
+    // Lightness first and colour after, in one number: the smallest of a few
+    // is the darkest.
+    let a: Vec<u64> = Vec.filled(w * h, 0)
+    std.tasks.par_for_chunks_mut(mut a, w, |y, mut o| { for x in 0..w {
+        let i = (y * w + x) * 4
+        let r = p.px[i].to_u64()
+        let g = p.px[i + 1].to_u64()
+        let b = p.px[i + 2].to_u64()
+        let s = p.px[i + 3].to_u64()
+        o[x] = ((r * 299 + g * 587 + b * 114) * s << 32) | (r << 24) | (g << 16) | (b << 8) | s
+    } })
+    let b: Vec<u64> = Vec.filled(w * h, 0)
+    for round in 0..SNAPS / 2 {
+        nudge(a, w, h, false, mut b)
+        nudge(b, w, h, true, mut a)
+    }
+    let px: Vec<u8> = Vec.filled(w * h * 4, 0)
+    std.tasks.par_for_chunks_mut(mut px, w * 4, |y, mut o| { for x in 0..w { for c in 0..4 {
+        o[x * 4 + c] = ((a[y * w + x] >> (24 - c * 8)) & 255).to_u8()
+    } } })
+    Picture { w, h, px }
+}
+
+/// One round: four neighbours, or all eight.
+fn nudge(a: [u64], w: u64, h: u64, eight: bool, mut b: Vec<u64>) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut b, w, |y, mut o| {
+        let up = if y > 0 { (y - 1) * w } else { 0 }
+        let at = y * w
+        let down = if y + 1 < h { at + w } else { at }
+        for x in 0..w {
+            let l = if x > 0 { x - 1 } else { 0 }
+            let r = if x + 1 < w { x + 1 } else { x }
+            let me = a[at + x]
+            let lo = std.num.min(std.num.min(a[at + l], a[at + r]), std.num.min(a[up + x], a[down + x]))
+            let hi = std.num.max(std.num.max(a[at + l], a[at + r]), std.num.max(a[up + x], a[down + x]))
+            if eight {
+                lo = std.num.min(lo, std.num.min(std.num.min(a[up + l], a[up + r]), std.num.min(a[down + l], a[down + r])))
+                hi = std.num.max(hi, std.num.max(std.num.max(a[up + l], a[up + r]), std.num.max(a[down + l], a[down + r])))
+            }
+            lo = std.num.min(lo, me)
+            hi = std.num.max(hi, me)
+            o[x] = if far(me, lo) <= far(me, hi) { lo } else { hi }
+        }
+    })
+}
+
+/// The squared difference between two packed colours.
+@inline
+fn far(a: u64, b: u64) -> i64 {
+    let sum: i64 = 0
+    for c in 0..4 {
+        let d = ((a >> c * 8) & 255).to_i64() - ((b >> c * 8) & 255).to_i64()
+        sum = sum + d * d
+    }
+    sum
+}
+
+/// Colours closer than this become one. 2.3 is just visible.
+const ALIKE: f32 = 9.0
+
+/// Joins the two closest colours of a palette until none are alike.
+fn fewer(move pal: Palette) -> Palette {
+    let n: Vec<f32> = Vec.filled(pal.l.len(), 1.0)
+    while true {
+        let k = pal.l.len()
+        let least = ALIKE
+        let pair = (0u64, 0u64)
+        for i in 0..k { for j in i + 1..k {
+            let d = apart(pal, i.to_u32(), j.to_u32())
+            if d < least {
+                least = d
+                pair = (i, j)
+            }
+        } }
+        let (i, j) = pair
+        if i == j { return pal }
+        let t = n[j] / (n[i] + n[j])
+        pal.l[i] = pal.l[i] + (pal.l[j] - pal.l[i]) * t
+        pal.a[i] = pal.a[i] + (pal.a[j] - pal.a[i]) * t
+        pal.b[i] = pal.b[i] + (pal.b[j] - pal.b[i]) * t
+        n[i] = n[i] + n[j]
+        pal.l[j] = pal.l[k - 1]
+        pal.a[j] = pal.a[k - 1]
+        pal.b[j] = pal.b[k - 1]
+        n[j] = n[k - 1]
+        pal.l.truncate(k - 1)
+        pal.a.truncate(k - 1)
+        pal.b.truncate(k - 1)
+        n.truncate(k - 1)
+    }
+    pal
+}
+
+/// How far a pixel's colour may drift when it joins what surrounds it. At
+/// this distance a neighbour needs 1.6 times the pixels; at three times it, 90.
+const DRIFT: f32 = 24.0
+
+/// How far a pixel looks, in steps of two pixels.
+const LOOK: u64 = 4
+
+const CALMS: u64 = 2
+
+/// Lets every pixel join the biggest area near it that looks much like it.
+/// Grain, and the dull rim a squeezed photo leaves along its lines, go. A dark
+/// line on light skin never does, however thin.
+fn calm(sorted: [u32], w: u64, h: u64, pal: Palette) -> Vec<u32> needs { std.tasks.Tasks } {
+    // How readily one colour becomes another. See-through comes last and never does.
+    let k = pal.l.len() + 1
+    let ease = Vec.with_capacity<f32>(k * k)
+    for i in 0..k { for j in 0..k {
+        let d = if i == j { 0.0 } else { apart(pal, i.to_u32(), j.to_u32()) / DRIFT }
+        ease.push(std.f32.exp(d * d * -0.5))
+    } }
+    let edge = LOOK * 2
+    let tone = sorted.to_vec()
+    let next: Vec<u32> = Vec.filled(tone.len(), 0)
+    for round in 0..CALMS {
+        std.tasks.par_for_chunks_mut(mut next, w, |y, mut o| {
+            let has: Vec<u32> = Vec.filled(k, 0)
+            let seen = Vec.new<u32>()
+            for x in 0..w {
+                let i = y * w + x
+                let me = tone[i]
+                o[x] = me
+                if x < edge || y < edge || x + edge >= w || y + edge >= h { continue }
+                if tone[i - edge] == me && tone[i + edge] == me && tone[i - edge * w] == me && tone[i + edge * w] == me && tone[i - LOOK] == me && tone[i + LOOK] == me && tone[i - LOOK * w] == me && tone[i + LOOK * w] == me { continue }
+                seen.clear()
+                for dy in 0..2 * LOOK + 1 { for dx in 0..2 * LOOK + 1 {
+                    let r = (dx.to_i64() - LOOK.to_i64()) * (dx.to_i64() - LOOK.to_i64()) + (dy.to_i64() - LOOK.to_i64()) * (dy.to_i64() - LOOK.to_i64())
+                    if r > (LOOK * LOOK + 1).to_i64() { continue }
+                    let t = tone[i + dy * 2 * w + dx * 2 - edge * w - edge]
+                    if has[t.to_u64()] == 0 { seen.push(t) }
+                    has[t.to_u64()] = has[t.to_u64()] + 1
+                } }
+                let most: f32 = 0.0
+                for t in seen {
+                    let much = has[t.to_u64()].to_f32() * ease[sorted[i].to_u64() * k + t.to_u64()]
+                    has[t.to_u64()] = 0
+                    if much > most {
+                        most = much
+                        o[x] = t
+                    }
+                }
+            }
+        })
+        let t = tone
+        tone = next
+        next = t
+    }
+    tone
+}
+
+/// A region narrower than this, in pixels of the picture as it came, is a
+/// sliver: on average, and measured along its steps.
+const THIN: f32 = 1.6
+
+/// A sliver this close in colour to a neighbour belongs to it.
+const KIN: f32 = 26.0
+
+/// Melts slivers into the neighbour they look most like. A line that stands
+/// out from everything beside it is no sliver, whatever its width.
+fn melt(move tone: Vec<u32>, w: u64, h: u64, k: u64, pal: Palette) -> Vec<u32> needs { std.tasks.Tasks } {
+    let of: Vec<u32> = Vec.filled(w * h, 0)
+    let g = connect(tone, w, h, mut of)
+    let rim: Vec<u32> = Vec.filled(g.tone.len(), 0)
+    for i in w..of.len() {
+        if i % w > 0 && of[i] != of[i - 1] {
+            rim[of[i].to_u64()] = rim[of[i].to_u64()] + 1
+            rim[of[i - 1].to_u64()] = rim[of[i - 1].to_u64()] + 1
+        }
+        if of[i] != of[i - w] {
+            rim[of[i].to_u64()] = rim[of[i].to_u64()] + 1
+            rim[of[i - w].to_u64()] = rim[of[i - w].to_u64()] + 1
+        }
+    }
+    let thin = Vec.with_capacity<bool>(rim.len())
+    for i in 0..rim.len() { thin.push(2.0 * g.size[i].to_f32() < THIN * k.to_f32() * rim[i].to_f32()) }
+    // Who touches each sliver, once for every step along its rim.
+    let touch = Vec.new<u64>()
+    for i in w..of.len() { for d in 0..2 {
+        if d == 0 && i % w == 0 { continue }
+        let a = of[i]
+        let b = of[if d == 0 { i - 1 } else { i - w }]
+        if a == b { continue }
+        if thin[a.to_u64()] { touch.push((a.to_u64() << 32) | g.tone[b.to_u64()].to_u64()) }
+        if thin[b.to_u64()] { touch.push((b.to_u64() << 32) | g.tone[a.to_u64()].to_u64()) }
+    } }
+    touch.sort()
+    let to = g.tone.clone()
+    let least: Vec<f32> = Vec.filled(to.len(), KIN)
+    let i: u64 = 0
+    while i < touch.len() {
+        let j = i
+        while j < touch.len() && touch[j] == touch[i] { j = j + 1 }
+        let who = touch[i] >> 32
+        let t = (touch[i] & 4294967295).to_u32()
+        let d = apart(pal, g.tone[who], t)
+        // A neighbour has to share a fair part of the rim.
+        if (j - i) * 6 >= rim[who].to_u64() && d < least[who] {
+            least[who] = d
+            to[who] = t
+        }
+        i = j
+    }
+    std.tasks.par_for_chunks_mut(mut of, 16384, |_c, mut o| { for q in mut o { q = to[q.to_u64()] } })
+    of
+}
+
+const VOTES: u64 = 3
+
+/// How much more freely a curve may run past the pixels of an enlarged picture.
+const LOOSE: f32 = 10.0
+
+/// Lets every pixel take the colour most pixels round it have. Crumbs where
+/// three colours meet go, and lines lose their wobble.
+fn vote(move tone: Vec<u32>, w: u64, h: u64) -> Vec<u32> needs { std.tasks.Tasks } {
+    let next: Vec<u32> = Vec.filled(tone.len(), 0)
+    for round in 0..VOTES {
+        std.tasks.par_for_chunks_mut(mut next, w, |y, mut o| { for x in 0..w {
+            let i = y * w + x
+            let me = tone[i]
+            o[x] = me
+            if x < 3 || y < 3 || x + 3 >= w || y + 3 >= h { continue }
+            // Deep inside one colour, which is nearly everywhere.
+            if tone[i - 3] == me && tone[i + 3] == me && tone[i - 3 * w] == me && tone[i + 3 * w] == me && tone[i - 2 * w - 2] == me && tone[i - 2 * w + 2] == me && tone[i + 2 * w - 2] == me && tone[i + 2 * w + 2] == me { continue }
+            let who: [u32; 8] = [me, 0, 0, 0, 0, 0, 0, 0]
+            let has: [u32; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+            let many: u64 = 1
+            for dy in 0..7 { for dx in 0..7 {
+                let r = (dx.to_i64() - 3) * (dx.to_i64() - 3) + (dy.to_i64() - 3) * (dy.to_i64() - 3)
+                if r > 10 { continue }
+                let t = tone[i + dy * w + dx - 3 * w - 3]
+                let k: u64 = 0
+                while k < many && who[k] != t { k = k + 1 }
+                if k == 8 { continue }
+                if k == many {
+                    who[k] = t
+                    many = many + 1
+                }
+                has[k] = has[k] + (if r < 2 { 4 } else if r < 5 { 2 } else { 1 })
+            } }
+            let best: u64 = 0
+            for k in 1..many { if has[k] > has[best] { best = k } }
+            o[x] = who[best]
+        } })
+        let t = tone
+        tone = next
+        next = t
+    }
+    tone
+}
+
+/// How many times an enlarged picture's outlines are smoothed, there and back.
+const SOFT: u64 = 24

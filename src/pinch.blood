@@ -41,12 +41,13 @@ fn wire(of: [u32], w: u64, h: u64) -> Vec<u8> needs { std.tasks.Tasks } {
 }
 
 /// Places every node: first where the picture says the edge really is, then
-/// smoothed until the pixel staircase is gone.
-fn pinch(p: Picture, of: [u32]) -> Mesh needs { std.tasks.Tasks } {
+/// smoothed until the pixel staircase is gone. `soft` rounds more are for a
+/// picture that was enlarged.
+fn pinch(p: Picture, r: Regions, pal: Palette, rounds: u64, soft: u64) -> Mesh needs { std.tasks.Tasks } {
     let w = p.w
     let h = p.h
     let wide = std.num.max(w + 3, 12)
-    let ways = wire(of, w, h)
+    let ways = wire(r.of, w, h)
     // Each row of `a` is a row of across, then a row of down.
     let a: Vec<f32> = Vec.filled(wide * 2 * (h + 3), 0.0)
     std.tasks.par_for_chunks_mut(mut a, wide * 2, |row, mut o| {
@@ -76,9 +77,16 @@ fn pinch(p: Picture, of: [u32]) -> Mesh needs { std.tasks.Tasks } {
         }
     })
     let b: Vec<f32> = Vec.filled(a.len(), 0.0)
-    for round in 0..SMOOTH {
+    for round in 0..rounds {
         slide(a, pull, busy, wide, w, h, 0.633, mut b)
         slide(b, pull, busy, wide, w, h, -0.681, mut a)
+    }
+    // The rounds above keep any wave longer than 13 steps. In a picture that
+    // was enlarged, the staircase is longer than that, so this takes it too.
+    if soft > 0 { favour(r, pal, ways, wide, w, h, mut pull) }
+    for round in 0..soft {
+        slide(a, pull, busy, wide, w, h, 0.633, mut b)
+        slide(b, pull, busy, wide, w, h, 0.633, mut a)
     }
     let spot: Vec<u32> = Vec.filled(ways.len(), 0)
     std.tasks.par_for_chunks_mut(mut spot, wide, |row, mut o| { for col in 0..wide {
@@ -96,6 +104,30 @@ fn pinch(p: Picture, of: [u32]) -> Mesh needs { std.tasks.Tasks } {
 }
 
 const SMOOTH: u64 = 2
+
+/// Lets each edge pull as hard as its two colours stand apart. Where a faint
+/// edge runs into a strong one, the strong one then goes straight on.
+fn favour(r: Regions, pal: Palette, ways: [u8], wide: u64, w: u64, h: u64, mut pull: Vec<f32>) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut pull, wide * 4, |row, mut o| {
+        if row > 1 && row < h + 1 { for col in 2..w + 1 {
+            let bits = ways[row * wide + col]
+            if count(bits) < 3 { continue }
+            let i = (row - 1) * w + col - 1
+            // The four pixels round the node, then the edge between each two.
+            let ne = r.tone[r.of[i - w].to_u64()]
+            let se = r.tone[r.of[i].to_u64()]
+            let sw = r.tone[r.of[i - 1].to_u64()]
+            let nw = r.tone[r.of[i - w - 1].to_u64()]
+            let gaps: [f32; 4] = [apart(pal, ne, se), apart(pal, se, sw), apart(pal, sw, nw), apart(pal, nw, ne)]
+            let sum: f32 = 0.0
+            for d in 0..4 {
+                gaps[d] = if (bits >> d.to_u8()) & 1 == 1 { gaps[d] * gaps[d] + 1.0 } else { 0.0 }
+                sum = sum + gaps[d]
+            }
+            for d in 0..4 { o[d * wide + col] = gaps[d] / sum }
+        } }
+    })
+}
 
 @inline
 fn count(bits: u8) -> u8 { (bits & 1) + ((bits >> 1) & 1) + ((bits >> 2) & 1) + (bits >> 3) }

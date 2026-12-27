@@ -10,9 +10,11 @@ struct Pen {
     todo: Vec<u64>,
     cuts: Vec<Cut>,
     path: Vec<Cut>,
+    /// How far a curve may stray from the edge it stands for, in squared tenths of a pixel.
+    slack: f32,
 }
 
-fn Pen.new() -> Pen { Pen { ring: [], seen: [], x: [], y: [], u: [], todo: [], cuts: [], path: [] } }
+fn Pen.new(slack: f32) -> Pen { Pen { ring: [], seen: [], x: [], y: [], u: [], todo: [], cuts: [], path: [], slack } }
 
 /// One stretch of outline from `a` to `b`. A curve is steered by `c` and `d`;
 /// a straight line has `c` at `a` and `d` at `b`. All are packed like `spot`.
@@ -289,11 +291,11 @@ fn Pen.fit(mut s: Pen, lo: u64, hi: u64, wide: f32) -> u64 {
             let slope = hx * hx + hy * hy + gx * jx + gy * jy
             if slope > 0.0 { s.u[i - lo] = std.f32.clamp(u - (gx * hx + gy * hy) / slope, 0.0, 1.0) }
         }
-        if most <= CURVE {
+        if most <= s.slack {
             s.cuts.push(k)
             return 0
         }
-        if most > CURVE * 9.0 { break }
+        if most > s.slack * 9.0 { break }
     }
     who
 }
