@@ -1,13 +1,17 @@
 namespace ad
 
-/// ad sound OUT
-/// writes the soundtrack, whole and in parts, as WAV files.
+/// ad sound OUT [VOICE]
+/// writes the soundtrack, whole and in parts, as WAV files. VOICE is a folder
+/// with one take for each line.
+///
+/// ad pour OUT [FINE]
+/// works out the splash, FINE cells to a drop, one file for each frame of it.
 ///
 /// ad ART OUT WIDE HIGH MANY FIRST LAST STEP [STOP]
 /// draws frames FIRST, FIRST + STEP, ... before LAST as OUT/n.rgb,
 /// each the average of MANY quick pictures. Nothing moves after frame STOP.
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
             run()?
             0
@@ -27,9 +31,14 @@ pub fn main() -> u8 {
 @derive(Show)
 struct Wrong { why: str }
 
-fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Wrong } {
+fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, Wrong } {
     let args = std.os.args()
-    if args.len() == 2 && args[0] == "sound" { return score(args[1])? }
+    if args.len() > 1 && args[0] == "sound" { return score(args[1], if args.len() > 2 { args[2] } else { "" })? }
+    if args.len() > 1 && args[0] == "pour" {
+        let f = SPLASH
+        if args.len() > 2 { f.fine = count(args[2]).to_f32() }
+        return pour(args[1], f, falling(LAND), splash_times())?
+    }
     if args.len() < 8 { fail Wrong { why: "ad ART OUT WIDE HIGH MANY FIRST LAST STEP" } }
     let n = Vec.new<u64>()
     for i in 2..args.len() { n.push(count(args[i])) }
@@ -38,7 +47,11 @@ fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoErro
     let at = n[3]
     while at < n[4] {
         let t = std.perf.now_ns()
-        let px = film.shoot(lib, show, at, n[2])
+        let px = if at < opening() {
+            let k = at.to_f32() / 60.0 - LAND
+            let s = if k < 0.0 { Splash.falling(falling(k + LAND), high_at(k + LAND), k) } else { Splash.read(std.sys.Fs.read("${args[0]}/pour/${at - first_wet()}.vol")?) }
+            film.open_on(s, at, n[2])
+        } else { film.shoot(lib, show, at, n[2]) }
         std.sys.Fs.write("${args[1]}/$at.rgb", px)?
         std.sys.Stdio.eprintln("$at ${(std.perf.now_ns() - t) / 1000000} ms")
         at = at + n[5]
@@ -132,9 +145,9 @@ fn read_sign(list: str) -> Vec<Dab> {
         let k = d.t / far
         d.t = 0.05 + 1.70 * (k * 0.75 + 0.25 * k * k * (3.0 - 2.0 * k))
     }
-    // Then one drop, and what it throws.
-    let cx = 1190.0
-    let cy = 2060.0
+    // Then one drop, and what it throws. It dots the i.
+    let cx = 690.0
+    let cy = 2030.0
     for i in 0..15 {
         let a = i.to_f32() * 2.399
         let d = if i == 0 { 0.0 } else { 34.0 + 62.0 * chance(i, 31) }

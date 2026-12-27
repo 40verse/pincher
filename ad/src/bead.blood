@@ -1,0 +1,76 @@
+namespace ad
+
+/// A falling drop: how far its skin is from its middle, for each angle from straight up.
+/// Its mean radius is 1.
+struct Drop { r: Vec<f32> }
+
+const ANGLES: u64 = 720
+const TONES: u64 = 24
+
+/// The drop `t` after it let go of what it hung from. It leaves with a tail. The
+/// tail snaps back, and the drop rings: Rayleigh showed that each way it can
+/// wobble has a pitch of its own, and the finer ones die out first.
+/// `pitch` is the lowest, in turns.
+fn Drop.new(t: f32, pitch: f32, dies: f32) -> Drop {
+    let mu: [f32; 721] = [0.0; 721]
+    let first: [f32; 721] = [0.0; 721]
+    for k in 0..ANGLES + 1 {
+        let a = 3.14159265 * k.to_f32() / ANGLES.to_f32()
+        mu[k] = std.f32.cos(a)
+        first[k] = 1.0 + 1.75 * std.f32.exp(std.f32.pow(a / 0.36, 1.05) * -1.0)
+    }
+    let much: [f32; 25] = [0.0; 25]
+    for n in 0..TONES + 1 {
+        let sum: f32 = 0.0
+        for k in 0..ANGLES + 1 {
+            let a = 3.14159265 * k.to_f32() / ANGLES.to_f32()
+            sum = sum + first[k] * legendre(n, mu[k]) * std.f32.sin(a) * 3.14159265 / ANGLES.to_f32()
+        }
+        much[n] = sum * (2.0 * n.to_f32() + 1.0) * 0.5
+    }
+    let r = Vec.with_capacity<f32>(ANGLES + 1)
+    let bulk: f32 = 0.0
+    for k in 0..ANGLES + 1 {
+        let far: f32 = 1.0
+        for n in 2..TONES + 1 {
+            let q = n.to_f32()
+            let turn = pitch * std.f32.sqrt(q * (q - 1.0) * (q + 2.0) / 8.0)
+            let fade = dies * (q - 1.0) * (2.0 * q + 1.0) / 5.0
+            far = far + much[n] / much[0] * legendre(n, mu[k]) * std.f32.cos(turn * 6.2831853 * t) * std.f32.exp(fade * -1.0 * t)
+        }
+        r.push(far)
+        bulk = bulk + far * far * far * std.f32.sin(3.14159265 * k.to_f32() / ANGLES.to_f32()) * 3.14159265 / ANGLES.to_f32() * 0.5
+    }
+    let k = 1.0 / std.f32.cbrt(bulk)
+    for x in mut r { x = x * k }
+    Drop { r: move r }
+}
+
+fn legendre(n: u64, x: f32) -> f32 {
+    if n == 0 { return 1.0 }
+    let a: f32 = 1.0
+    let b = x
+    for k in 1..n {
+        let q = k.to_f32()
+        let c = ((2.0 * q + 1.0) * x * b - q * a) / (q + 1.0)
+        a = b
+        b = c
+    }
+    b
+}
+
+/// How deep inside the drop a spot is, and less than nothing outside. Close to the skin it is a true distance.
+@inline
+fn Drop.depth(d: Drop, p: V) -> f32 {
+    let long = std.f32.sqrt(p.dot(p))
+    if long < 0.0001 { return d.r[ANGLES / 2] }
+    let a = std.f32.acos(std.f32.clamp(p.z / long, -1.0, 1.0)) * ANGLES.to_f32() / 3.14159265
+    let i = std.num.min(a.to_u64(), ANGLES - 1)
+    let f = a - i.to_f32()
+    let r = d.r[i] * (1.0 - f) + d.r[i + 1] * f
+    let lean = (d.r[i + 1] - d.r[i]) * ANGLES.to_f32() / 3.14159265 / r
+    (r - long) / std.f32.sqrt(1.0 + lean * lean)
+}
+
+/// From its middle down to its lowest point.
+fn Drop.foot(d: Drop) -> f32 { d.r[ANGLES] }
