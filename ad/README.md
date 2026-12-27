@@ -98,7 +98,7 @@ The portrait in the film was traced on 26 December 2026, when `--crisp` still ga
 
 The race and the 31× come from the valley picture in [bench/results.md](../bench/results.md): 3,819 ms for the tracer inside CRABHIVE, 123 ms for Pincher on 12 threads, 591 ms on one. The race plays in real time, with one finished copy every 0.123 seconds. Each side shows its own drawing. CRABHIVE's tracer is not public, so its drawing from the race is kept here as `valley-crabhive.jpg`.
 
-The times on the four pictures are Pincher on 12 threads: 33.1 ms for the badge, 44.0 ms for the ink and 46.7 ms for the glow, all from the same results. The portrait took 60.7 ms, the median of 20 runs on the same machine, measured the same way but outside the published set. Those four are ordinary traces, not `--crisp` ones.
+The times on the four pictures are Pincher on 12 threads: 33.1 ms for the badge, 44.0 ms for the ink and 46.7 ms for the glow, all from the same results. The portrait took 60.7 ms at Pincher's default of 64 colours, the middle of 20 runs on the same machine. The race asks every picture for 96 colours, and there the portrait takes 77.9 ms. Those four are ordinary traces, not `--crisp` ones.
 
 Every time here comes from one machine, a Ryzen 9 5950X with 12 threads.
 
