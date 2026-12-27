@@ -6,6 +6,8 @@
 
 Free, open source, and presented by **[CRABHIVE](https://crabhive.com)**. Written in [Blood](https://github.com/anomalyco/blood).
 
+[![CI](https://github.com/40verse/pincher/actions/workflows/ci.yml/badge.svg)](https://github.com/40verse/pincher/actions/workflows/ci.yml)
+
 **[Run it](#run-it)** · **[Pick your settings](#pick-your-settings)** · **[Point your agent at it](#point-your-agent-at-it)** · **[CRABHIVE](#made-by-crabhive)** · **[How fast](#how-fast)** · **[How it works](#how-it-works)**
 
 <img src="art/readme/eye.webp" width="100%" alt="Zooming in on a portrait. The PNG breaks into pixels, the SVG stays sharp, then the orange turns blood red while the eye stays green">
@@ -26,8 +28,8 @@ PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links
 
 **What you need**
 
-- **Linux on x86-64, or Windows with [WSL](https://learn.microsoft.com/windows/wsl/install).** Both are tested. Mac and Linux on ARM should build, but nobody has tried them yet. If you do, please [open an issue](https://github.com/40verse/pincher/issues) and say how it went.
-- **git, curl and Clang 16 or newer.** On Debian or Ubuntu: `sudo apt install git curl clang lld`
+- **Linux, a Mac with Apple silicon on macOS 15 or later, or Windows with [WSL](https://learn.microsoft.com/windows/wsl/install).** Every change is built and tested on Linux x86-64, Linux ARM and a Mac.
+- **git, curl and Clang 16 or newer.** On Debian or Ubuntu: `sudo apt install git curl clang lld`. On a Mac: `xcode-select --install`
 
 `install.sh` gets the exact version of Blood that Pincher is written for, builds Pincher, and puts the command in `~/.local/bin`. If you already use Blood, your own version stays the default.
 

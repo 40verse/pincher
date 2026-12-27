@@ -9,7 +9,7 @@ description: Turn a picture (PNG, JPEG or WebP) into an SVG with the pincher com
 
 ## If the command is missing
 
-It needs Linux on x86-64, or Windows with WSL, plus `git`, `curl` and Clang 16 or newer.
+It needs Linux, a Mac with Apple silicon on macOS 15 or later, or Windows with WSL, plus `git`, `curl` and Clang 16 or newer.
 
 ```sh
 git clone https://github.com/40verse/pincher && cd pincher && sh install.sh
