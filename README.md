@@ -1,19 +1,136 @@
+<a href="https://crabhive.com"><img src="art/readme/hero.jpg" width="100%" alt="CRABHIVE presents Pincher, an SVG vectorization tool"></a>
+
 # Pincher
 
-Turns a picture into an SVG. Fast, with no gaps between the shapes. Written in [Blood](https://github.com/anomalyco/blood).
+**Turn a picture into an SVG** that stays sharp at any size, with colours you can change. Most pictures take about a tenth of a second on a fast desktop.
 
-Presented by CRABHIVE. Not affiliated with Blood or Anomaly.
+Free, open source, and presented by **[CRABHIVE](https://crabhive.com)**. Written in [Blood](https://github.com/anomalyco/blood).
+
+**[Run it](#run-it)** · **[Pick your settings](#pick-your-settings)** · **[Point your agent at it](#point-your-agent-at-it)** · **[CRABHIVE](#made-by-crabhive)** · **[How fast](#how-fast)** · **[How it works](#how-it-works)**
+
+<img src="art/readme/eye.webp" width="100%" alt="Zooming in on a portrait. The PNG breaks into pixels, the SVG stays sharp, then the orange turns blood red while the eye stays green">
+
+## Run it
+
+```sh
+git clone https://github.com/40verse/pincher && cd pincher && sh install.sh
+```
+
+Then give it a picture:
 
 ```sh
 pincher photo.jpg -o photo.svg
 ```
 
-PNG, JPEG or WebP in. One plain SVG out: no scripts, no fonts, no outside links.
+PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links. Everything runs on your machine, and your picture is never uploaded.
 
-<!-- results:start -->
+**What you need**
+
+- **Linux on x86-64, or Windows with [WSL](https://learn.microsoft.com/windows/wsl/install).** Both are tested. Mac and Linux on ARM should build, but nobody has tried them yet. If you do, please [open an issue](https://github.com/40verse/pincher/issues) and say how it went.
+- **git, curl and Clang 16 or newer.** On Debian or Ubuntu: `sudo apt install git curl clang lld`
+
+`install.sh` gets the exact version of Blood that Pincher is written for, builds Pincher, and puts the command in `~/.local/bin`. If you already use Blood, your own version stays the default.
+
+## Pick your settings
+
+| Your picture | Try this |
+|---|---|
+| Photo or painting | `pincher in.jpg -o out.svg` |
+| Logo, icon or flat drawing | `pincher in.png -o out.svg --crisp -c 8` |
+| Detailed drawing you will zoom into | `pincher in.png -o out.svg --crisp -c 48` |
+| Anything that has to be a small file | `pincher in.jpg -o out.svg -c 16 --speck 80 --keep 30` |
+
+<details>
+<summary><b>Every option</b></summary>
+<br>
+
+| Option | What it does | Default |
+|---|---|--:|
+| `-o FILE` | where to write the SVG | the picture's name plus `.svg` |
+| `-c N` | how many colours to sort into, 1 to 256 | 64 |
+| `--size N` | long side to work at, in pixels | 2000 |
+| `--speck N` | melt regions smaller than N pixels | 6 |
+| `--keep N` | unless they stand out by N (2.3 is just visible) | 8 |
+| `--shapes N` | most shapes to draw | 150000 |
+| `--crisp` | flat colours, and one clean line at every edge | off |
+| `--time` | say how long each stage took | off |
+
+</details>
+
+<details>
+<summary><b>When to use <code>--crisp</code></b></summary>
+<br>
+
+By default Pincher stays close to the picture, soft edges and grain included. Close up, those edges show as fine steps. `--crisp` is for drawings, logos and small pictures that you will enlarge. It enlarges a small picture up to four times first, gives every soft pixel to the side it belongs to, and smooths the outlines, so you can go right in.
+
+It leaves out grain and soft shading, and it takes longer: 1.6 seconds for a 613 by 896 portrait. For a photo, leave it off.
+
+</details>
+
+<details>
+<summary><b>Change a colour</b></summary>
+<br>
+
+Every shape carries a plain hex colour, so you can edit the SVG in any text editor or drawing app. To move a whole family of shades at once, as in the picture above, there is a small script (it needs [Node](https://nodejs.org)):
+
+```sh
+node ad/recolor.mjs in.svg out.svg '#f87911' '#a90c17'
+```
+
+The first colour is the one to change. The second is what it becomes. The rest of the picture stays as it was.
+
+</details>
+
+## Point your agent at it
+
+Pincher comes with a [skill](skills/pincher/SKILL.md): one page that tells an agent how to install it, which settings suit which picture, and how to check the result.
+
+**Just once.** Paste this to any agent that can run commands:
+
+```text
+Turn photo.jpg into an SVG with Pincher. First read
+https://github.com/40verse/pincher/blob/main/skills/pincher/SKILL.md
+and install Pincher if it is missing. Show me the result next to the original.
+```
+
+**For good.** From this folder, copy the skill to where your agent looks for them:
+
+```sh
+# Claude Code
+mkdir -p ~/.claude/skills && cp -r skills/pincher ~/.claude/skills/
+
+# Codex, and other agents that read ~/.agents/skills
+mkdir -p ~/.agents/skills && cp -r skills/pincher ~/.agents/skills/
+```
+
+After that, "make this logo an SVG" is enough.
+
+**With nothing to install.** Connect your agent to [CRABHIVE](#made-by-crabhive), which has its own vectorizer built in.
+
+Agents working on Pincher's own code should start with [AGENTS.md](AGENTS.md).
+
+## Made by CRABHIVE
+
+<a href="https://crabhive.com"><img src="art/readme/crabhive.jpg" width="100%" alt="The CRABHIVE crab in red. Presented by CRABHIVE. Open source."></a>
+
+[CRABHIVE](https://crabhive.com) is an editor with agents inside the page, working from a project that remembers what you decided.
+
+**Turning a picture into an SVG is a standard tool there.** Open an image in the Studio and choose Vectorize, or let your agent do it: Claude, Claude Code, Cursor and Codex can all connect to CRABHIVE, trace a picture, recolour it and put it in your document.
+
+Pincher grew out of that tool. It is a new version, written from scratch in Blood to run on its own, 31 to 61 times faster than the original in [our tests](#how-fast), and free for anyone to use.
+
+**If Pincher is useful to you, the best way to support it is to try CRABHIVE.**
+
+- **[Request beta access](https://crabhive.com/waitlist)**
+- **[Connect your agent](https://crabhive.com/connect.html)**, once you have an account. For Claude Code:
+
+  ```sh
+  claude mcp add --transport http crabhive https://mcp.crabhive.com/mcp
+  ```
+
 ## How fast
 
-<img src="art/badge.svg" width="220" align="right" alt="A red, white and gold badge with a flower, traced by Pincher">
+<img src="art/readme/faster.jpg" width="100%" alt="31 times faster than the original implementation">
 
 | Milliseconds, lower is better | Pincher, 12 threads | Pincher, 1 thread | vtracer, default | vtracer, finest | CRABHIVE's own |
 |---|--:|--:|--:|--:|--:|
@@ -30,9 +147,11 @@ Middle time of up to 20 runs, from pixels in memory to finished SVG text. Readin
 
 Not all of that is Blood. Much of it is doing the work in a better order, and several pixels at a time.
 
-## How close
+<details>
+<summary><b>How close is the drawing?</b> Closer than vtracer's default on all five pictures</summary>
+<br>
 
-Speed bought with a worse picture is not speed. Each SVG was drawn again by a separate program, [resvg](https://github.com/linebender/resvg), and compared with the original. About 2.3 is a difference you can just see.
+To check that the speed doesn't cost accuracy, each SVG was drawn again by a separate program, [resvg](https://github.com/linebender/resvg), and compared with the original. About 2.3 is a difference you can just see.
 
 | Colour error, lower is closer | Pincher | vtracer, default | vtracer, finest | CRABHIVE's own |
 |---|--:|--:|--:|--:|
@@ -44,7 +163,11 @@ Speed bought with a worse picture is not speed. Each SVG was drawn again by a se
 
 On glow, vtracer keeps almost none of the soft light, so its time there buys a very different picture. On valley, its finest setting gets closer than Pincher and takes 15 seconds to do it.
 
-## How big
+</details>
+
+<details>
+<summary><b>How big is the file?</b> Often bigger than vtracer's default</summary>
+<br>
 
 | File size | Pincher | vtracer, default | vtracer, finest | CRABHIVE's own |
 |---|--:|--:|--:|--:|
@@ -56,7 +179,11 @@ On glow, vtracer keeps almost none of the soft light, so its time there buys a v
 
 vtracer's default makes smaller files on every picture except badge. If size matters most, use it.
 
-## Black and white
+</details>
+
+<details>
+<summary><b>What about black and white?</b> Potrace wins</summary>
+<br>
 
 | 2 colours, whole command | Time | Colour error | File |
 |---|--:|--:|--:|
@@ -65,7 +192,11 @@ vtracer's default makes smaller files on every picture except badge. If size mat
 
 Potrace wins on all three. Pincher also has to decode a PNG here, while Potrace reads raw pixels, but that does not close the gap.
 
-## Check it yourself
+</details>
+
+<details>
+<summary><b>Run the race yourself</b></summary>
+<br>
 
 ```sh
 sh bench/run.sh
@@ -74,34 +205,8 @@ sh bench/run.sh
 It draws the test pictures, runs every tool and writes the tables. It needs Node 22.2 or later, and Python 3 with pip. The full numbers, with the fastest and slowest runs, are in [bench/results.md](bench/results.md).
 
 They come from one machine, a Ryzen 9 5950X running Linux under Windows with 12 threads, on 26 December 2026. The pictures were drawn by our own script, so try yours too. CRABHIVE's tracer is not public, so you cannot rerun that column.
-<!-- results:end -->
 
-## Build it
-
-Blood is pre-alpha and changes almost daily, so Pincher is pinned to **0.0.23**. You need that version of Blood and Clang.
-
-```sh
-mkdir -p bin && blood build pincher.main -o bin/pincher
-```
-
-Pincher has only been built and tested on Linux (x86-64) so far.
-
-## Use it
-
-| Option | What it does | Default |
-|---|---|--:|
-| `-o FILE` | where to write the SVG | the picture's name plus `.svg` |
-| `-c N` | how many colours to sort into, 1 to 256 | 64 |
-| `--size N` | long side to work at, in pixels | 2000 |
-| `--speck N` | melt regions smaller than N pixels | 6 |
-| `--keep N` | unless they stand out by N (2.3 is just visible) | 8 |
-| `--shapes N` | most shapes to draw | 150000 |
-| `--crisp` | flat colours, and one clean line at every edge | off |
-| `--time` | say how long each stage took | off |
-
-Fewer colours and a bigger `--speck` give a smaller, more graphic drawing. For a logo, try `-c 8`.
-
-`--crisp` is for drawings, logos and small pictures that you will enlarge. By default Pincher stays close to the picture, soft edges and grain included, and close up those edges show as fine steps. `--crisp` enlarges a small picture up to four times first, gives every soft pixel to the side it belongs to, and smooths the outlines, so you can go right in. It leaves out grain and soft shading, and takes longer: 1.6 seconds for a 613 by 896 portrait. For a photo, leave it off.
+</details>
 
 ## How it works
 
@@ -120,12 +225,14 @@ The work is split the same way however many cores you have, so the same picture 
 - **Bad input.** Cut-off, damaged, empty, one-pixel and 52 megapixel files give a drawing or a clear message, never a crash or a hang.
 - **The tests are tested.** `blood test` runs them. Four rules were broken on purpose, one at a time, and each time a test failed.
 
-## What it is not
+## When to use something else
 
-- Not the smallest files. Rich pictures at 96 colours can run to several megabytes.
-- Not the best at pure black and white. Use [Potrace](https://potrace.sourceforge.net).
-- Not a magic logo cleaner. It draws what is in the picture, noise included.
+- **You need the smallest file.** Rich pictures at 96 colours can run to several megabytes. [vtracer](https://github.com/visioncortex/vtracer)'s default is usually smaller.
+- **Your picture is pure black and white.** Use [Potrace](https://potrace.sourceforge.net).
+- **You want a messy logo cleaned up.** Pincher draws what is in the picture, noise included.
 
 ## License
 
-MIT.
+The code is [MIT](LICENSE). The CRABHIVE name, the crab, and the portrait shown in the pictures and the ad are not part of that license.
+
+Pincher is not affiliated with Blood or Anomaly.
