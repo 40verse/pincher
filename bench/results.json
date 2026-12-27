@@ -1,8 +1,9 @@
 {
  "machine": "AMD Ryzen 9 5950X 16-Core Processor, 12 threads, Linux 6.18.58.1-microsoft-standard-WSL2",
- "date": "2026-12-26",
+ "date": "2026-12-27",
  "rows": [
   {
+   "date": "2026-12-26",
    "picture": "badge",
    "size": "1200x1200",
    "tool": "Pincher, all threads",
@@ -16,6 +17,7 @@
    "shapes": 7
   },
   {
+   "date": "2026-12-26",
    "picture": "badge",
    "size": "1200x1200",
    "tool": "Pincher, one thread",
@@ -29,6 +31,7 @@
    "shapes": 7
   },
   {
+   "date": "2026-12-26",
    "picture": "badge",
    "size": "1200x1200",
    "tool": "vtracer 1.1.0, default",
@@ -42,6 +45,7 @@
    "shapes": 6
   },
   {
+   "date": "2026-12-26",
    "picture": "badge",
    "size": "1200x1200",
    "tool": "vtracer 1.1.0, finest",
@@ -55,6 +59,7 @@
    "shapes": 6
   },
   {
+   "date": "2026-12-26",
    "picture": "badge",
    "size": "1200x1200",
    "tool": "CRABHIVE (JavaScript)",
@@ -68,6 +73,7 @@
    "shapes": 6317
   },
   {
+   "date": "2026-12-26",
    "picture": "glow",
    "size": "1400x1000",
    "tool": "Pincher, all threads",
@@ -81,6 +87,7 @@
    "shapes": 5215
   },
   {
+   "date": "2026-12-26",
    "picture": "glow",
    "size": "1400x1000",
    "tool": "Pincher, one thread",
@@ -94,6 +101,7 @@
    "shapes": 5215
   },
   {
+   "date": "2026-12-26",
    "picture": "glow",
    "size": "1400x1000",
    "tool": "vtracer 1.1.0, default",
@@ -107,6 +115,7 @@
    "shapes": 581
   },
   {
+   "date": "2026-12-26",
    "picture": "glow",
    "size": "1400x1000",
    "tool": "vtracer 1.1.0, finest",
@@ -120,6 +129,7 @@
    "shapes": 1412
   },
   {
+   "date": "2026-12-26",
    "picture": "glow",
    "size": "1400x1000",
    "tool": "CRABHIVE (JavaScript)",
@@ -133,6 +143,77 @@
    "shapes": 16307
   },
   {
+   "date": "2026-12-27",
+   "picture": "icon",
+   "size": "512x512",
+   "tool": "Pincher, all threads",
+   "ms": 13.6,
+   "fastest": 12.5,
+   "slowest": 15.4,
+   "runs": 20,
+   "off": 0.600507725103324,
+   "same": 97.07794189453125,
+   "kB": 60.276,
+   "shapes": 601
+  },
+  {
+   "date": "2026-12-27",
+   "picture": "icon",
+   "size": "512x512",
+   "tool": "Pincher, one thread",
+   "ms": 26.5,
+   "fastest": 22.7,
+   "slowest": 36.2,
+   "runs": 20,
+   "off": 0.600507725103324,
+   "same": 97.07794189453125,
+   "kB": 60.276,
+   "shapes": 601
+  },
+  {
+   "date": "2026-12-27",
+   "picture": "icon",
+   "size": "512x512",
+   "tool": "vtracer 1.1.0, default",
+   "ms": 38.405545000046004,
+   "fastest": 36.15383600003952,
+   "slowest": 47.23677900005896,
+   "runs": 20,
+   "off": 1.2410399048531744,
+   "same": 94.07386779785156,
+   "kB": 40.545,
+   "shapes": 90
+  },
+  {
+   "date": "2026-12-27",
+   "picture": "icon",
+   "size": "512x512",
+   "tool": "vtracer 1.1.0, finest",
+   "ms": 43.85356000000229,
+   "fastest": 41.631649999999354,
+   "slowest": 62.69915100006074,
+   "runs": 20,
+   "off": 1.2751261182910754,
+   "same": 94.18449401855469,
+   "kB": 54.215,
+   "shapes": 171
+  },
+  {
+   "date": "2026-12-27",
+   "picture": "icon",
+   "size": "512x512",
+   "tool": "CRABHIVE (JavaScript)",
+   "ms": 286.58612099999937,
+   "fastest": 261.4739849999987,
+   "slowest": 478.56434199999967,
+   "runs": 20,
+   "off": 0.5132843151369524,
+   "same": 96.80023193359375,
+   "kB": 511.913,
+   "shapes": 3563
+  },
+  {
+   "date": "2026-12-26",
    "picture": "ink",
    "size": "1200x900",
    "tool": "Pincher, all threads",
@@ -146,6 +227,7 @@
    "shapes": 17415
   },
   {
+   "date": "2026-12-26",
    "picture": "ink",
    "size": "1200x900",
    "tool": "Pincher, one thread",
@@ -159,6 +241,7 @@
    "shapes": 17415
   },
   {
+   "date": "2026-12-26",
    "picture": "ink",
    "size": "1200x900",
    "tool": "vtracer 1.1.0, default",
@@ -172,6 +255,7 @@
    "shapes": 2615
   },
   {
+   "date": "2026-12-26",
    "picture": "ink",
    "size": "1200x900",
    "tool": "vtracer 1.1.0, finest",
@@ -185,6 +269,7 @@
    "shapes": 4384
   },
   {
+   "date": "2026-12-26",
    "picture": "ink",
    "size": "1200x900",
    "tool": "CRABHIVE (JavaScript)",
@@ -198,6 +283,77 @@
    "shapes": 80786
   },
   {
+   "date": "2026-12-27",
+   "picture": "portrait",
+   "size": "613x896",
+   "tool": "Pincher, all threads",
+   "ms": 77.9,
+   "fastest": 72.6,
+   "slowest": 86.5,
+   "runs": 20,
+   "off": 5.18636219365271,
+   "same": 27.265097005360055,
+   "kB": 11566.716,
+   "shapes": 138697
+  },
+  {
+   "date": "2026-12-27",
+   "picture": "portrait",
+   "size": "613x896",
+   "tool": "Pincher, one thread",
+   "ms": 304.3,
+   "fastest": 292.8,
+   "slowest": 323.3,
+   "runs": 20,
+   "off": 5.18636219365271,
+   "same": 27.265097005360055,
+   "kB": 11566.716,
+   "shapes": 138697
+  },
+  {
+   "date": "2026-12-27",
+   "picture": "portrait",
+   "size": "613x896",
+   "tool": "vtracer 1.1.0, default",
+   "ms": 3220.68828700003,
+   "fastest": 2616.094748000023,
+   "slowest": 5462.654765000025,
+   "runs": 19,
+   "off": 9.893985877395242,
+   "same": 13.568733978093682,
+   "kB": 2752.264,
+   "shapes": 8816
+  },
+  {
+   "date": "2026-12-27",
+   "picture": "portrait",
+   "size": "613x896",
+   "tool": "vtracer 1.1.0, finest",
+   "ms": 4832.225977999997,
+   "fastest": 3490.053434999936,
+   "slowest": 5636.766565000016,
+   "runs": 14,
+   "off": 8.815097069411987,
+   "same": 18.941716674434865,
+   "kB": 5000.598,
+   "shapes": 21010
+  },
+  {
+   "date": "2026-12-27",
+   "picture": "portrait",
+   "size": "613x896",
+   "tool": "CRABHIVE (JavaScript)",
+   "ms": 2543.0275580000016,
+   "fastest": 2313.7469889999775,
+   "slowest": 2714.033694999991,
+   "runs": 20,
+   "off": 5.2472654226880895,
+   "same": 27.581893789326493,
+   "kB": 20990.496,
+   "shapes": 143170
+  },
+  {
+   "date": "2026-12-26",
    "picture": "poster",
    "size": "768x1152",
    "tool": "Pincher, all threads",
@@ -211,6 +367,7 @@
    "shapes": 65304
   },
   {
+   "date": "2026-12-26",
    "picture": "poster",
    "size": "768x1152",
    "tool": "Pincher, one thread",
@@ -224,6 +381,7 @@
    "shapes": 65304
   },
   {
+   "date": "2026-12-26",
    "picture": "poster",
    "size": "768x1152",
    "tool": "vtracer 1.1.0, default",
@@ -237,6 +395,7 @@
    "shapes": 5691
   },
   {
+   "date": "2026-12-26",
    "picture": "poster",
    "size": "768x1152",
    "tool": "vtracer 1.1.0, finest",
@@ -250,6 +409,7 @@
    "shapes": 38128
   },
   {
+   "date": "2026-12-26",
    "picture": "poster",
    "size": "768x1152",
    "tool": "CRABHIVE (JavaScript)",
@@ -263,6 +423,7 @@
    "shapes": 78193
   },
   {
+   "date": "2026-12-26",
    "picture": "stamp",
    "size": "1200x1200",
    "tool": "Pincher, 2 colours",
@@ -277,6 +438,7 @@
    "timed": "whole command"
   },
   {
+   "date": "2026-12-26",
    "picture": "stamp",
    "size": "1200x1200",
    "tool": "Potrace 1.16",
@@ -291,6 +453,7 @@
    "timed": "whole command"
   },
   {
+   "date": "2026-12-26",
    "picture": "valley",
    "size": "1600x1067",
    "tool": "Pincher, all threads",
@@ -304,6 +467,7 @@
    "shapes": 21251
   },
   {
+   "date": "2026-12-26",
    "picture": "valley",
    "size": "1600x1067",
    "tool": "Pincher, one thread",
@@ -317,6 +481,7 @@
    "shapes": 21251
   },
   {
+   "date": "2026-12-26",
    "picture": "valley",
    "size": "1600x1067",
    "tool": "vtracer 1.1.0, default",
@@ -330,6 +495,7 @@
    "shapes": 91
   },
   {
+   "date": "2026-12-26",
    "picture": "valley",
    "size": "1600x1067",
    "tool": "vtracer 1.1.0, finest",
@@ -343,6 +509,7 @@
    "shapes": 34741
   },
   {
+   "date": "2026-12-26",
    "picture": "valley",
    "size": "1600x1067",
    "tool": "CRABHIVE (JavaScript)",

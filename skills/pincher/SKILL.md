@@ -28,7 +28,9 @@ The command lands in `~/.local/bin`. If `clang` is missing, ask the person befor
 
 - `-c` is the number of colours, from 1 to 256. Fewer looks more like a poster.
 - `--speck 80 --keep 30` melts small spots into their neighbours. Use the two together: `--speck` alone barely helps on a grainy picture.
-- `--crisp` gives clean outlines and drops grain and soft shading. It takes a second or two. Leave it off for photos.
+- `--crisp` gives clean outlines and flat colours, never more of them than `-c` says. It drops grain and soft shading, and takes a second or two. Leave it off for photos.
+- See-through parts of a PNG or WebP stay see-through.
+- One picture at a time. The SVG needs a name of its own: Pincher refuses to write over the picture it was given.
 
 ## Check the result
 
@@ -46,7 +48,7 @@ Every shape has a plain hex colour, so a flat colour can be replaced as text. To
 node ad/recolor.mjs in.svg out.svg '#f87911' '#a90c17'
 ```
 
-The first colour is the one to change, the second is what it becomes. Other colours stay as they are.
+The first colour is the one to change, the second is what it becomes, both as `#` and six digits. Other colours stay as they are. Black, white and greys change only where they match exactly.
 
 ## When to use something else
 

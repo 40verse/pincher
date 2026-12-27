@@ -25,12 +25,13 @@ Blood is new, so what you remember about it may be wrong. Its own guide for agen
 | `src/see.blood`, `sort.blood`, `clean.blood`, `pinch.blood`, `draw.blood` | one step each |
 | `src/crisp.blood` | what `--crisp` adds |
 | `src/pincher_tests.blood` | the tests |
-| `bench/` | the race against other tools, and `seams.mjs`, which proves there are no gaps |
+| `bench/` | the race against other tools, and the checks: `seams.mjs` for gaps, `alpha.mjs` for see-through outlines, `cli.sh` for the command. `real/` holds CRABHIVE's logo and a portrait, which are not under the MIT license |
 | `ad/` | the ad, a separate Blood program |
 
 ## Rules
 
 - The same picture gives the same bytes, on any number of threads.
-- Neighbours share one edge. Run `node bench/seams.mjs out.svg` after any change to shapes: it must say `0 loose` and cover 100%.
+- Neighbours share one edge. Run `node bench/seams.mjs --opaque out.svg` after any change to shapes: it must say `0 loose` and cover 100%. Leave out `--opaque` only for a picture with see-through pixels.
+- What is see-through stays see-through. Run `node bench/alpha.mjs picture.rgba out.svg` on the pictures in `bench/pictures/clear` too. It needs `npm install` in `bench`.
 - A new rule comes with a test that fails without it.
 - Never edit `bench/results.md` or a number in the README by hand. Run `sh bench/run.sh` and copy what it says, losses included.

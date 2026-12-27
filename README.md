@@ -24,7 +24,7 @@ Then give it a picture:
 pincher photo.jpg -o photo.svg
 ```
 
-PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links. Everything runs on your machine, and your picture is never uploaded.
+PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links. See-through parts stay see-through, right up to the edge. Everything runs on your machine, and your picture is never uploaded.
 
 **What you need**
 
@@ -49,12 +49,12 @@ PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links
 | Option | What it does | Default |
 |---|---|--:|
 | `-o FILE` | where to write the SVG | the picture's name plus `.svg` |
-| `-c N` | how many colours to sort into, 1 to 256 | 64 |
+| `-c N` | how many colours to sort into, 1 to 256. With `--crisp`, the most colours the drawing may have | 64 |
 | `--size N` | long side to work at, in pixels | 2000 |
 | `--speck N` | melt regions smaller than N pixels | 6 |
 | `--keep N` | unless they stand out by N (2.3 is just visible) | 8 |
-| `--shapes N` | most shapes to draw | 150000 |
-| `--crisp` | flat colours, and one clean line at every edge | off |
+| `--shapes N` | most shapes to draw. See-through parts are not shapes, and a shape with only those around it always stays | 150000 |
+| `--crisp` | flat colours and no blends, with one clean line at every edge | off |
 | `--time` | say how long each stage took | off |
 
 </details>
@@ -64,6 +64,8 @@ PNG, JPEG or WebP in. One plain SVG out, with no scripts, fonts or outside links
 <br>
 
 By default Pincher stays close to the picture, soft edges and grain included. Close up, those edges show as fine steps. `--crisp` is for drawings, logos and small pictures that you will enlarge. It enlarges a small picture up to four times first, gives every soft pixel to the side it belongs to, and smooths the outlines, so you can go right in.
+
+Every shape gets one flat colour, and the whole drawing never has more colours than `-c` says. So `--crisp -c 8` gives you a logo in at most eight.
 
 It leaves out grain and soft shading, and it takes longer: 1.6 seconds for a 613 by 896 portrait. For a photo, leave it off.
 
@@ -79,7 +81,7 @@ Every shape carries a plain hex colour, so you can edit the SVG in any text edit
 node ad/recolor.mjs in.svg out.svg '#f87911' '#a90c17'
 ```
 
-The first colour is the one to change. The second is what it becomes. The rest of the picture stays as it was.
+The first colour is the one to change. The second is what it becomes. The rest of the picture stays as it was. Black, white and greys have no family of shades, so one of those changes only where it matches exactly.
 
 </details>
 
@@ -119,7 +121,7 @@ Agents working on Pincher's own code should start with [AGENTS.md](AGENTS.md).
 
 **Turning a picture into an SVG is a standard tool there.** Open an image in the Studio and choose Vectorize, or let your agent do it: Claude, Claude Code, Cursor and Codex can all connect to CRABHIVE, trace a picture, recolour it and put it in your document.
 
-Pincher grew out of that tool. It is a new version, written from scratch in Blood to run on its own, 31 to 61 times faster than the original in [our tests](#how-fast), and free for anyone to use.
+Pincher grew out of that tool. It is a new version, written from scratch in Blood to run on its own, at least 20 times faster than the original in [our tests](#how-fast), and free for anyone to use.
 
 **If Pincher is useful to you, the best way to support it is to try CRABHIVE.**
 
@@ -132,25 +134,29 @@ Pincher grew out of that tool. It is a new version, written from scratch in Bloo
 
 ## How fast
 
-<img src="art/readme/faster.jpg" width="100%" alt="31 times faster than the original implementation">
+<img src="art/readme/faster.jpg" width="100%" alt="31 times faster than the original implementation, on the valley picture">
+
+On six of our seven test pictures, Pincher traced at least 31 times faster than our original vectorizer. On the seventh, a small app icon, it was 21 times. That is on 12 threads, and it counts the tracing only.
 
 | Milliseconds, lower is better | Pincher, 12 threads | Pincher, 1 thread | vtracer, default | vtracer, finest | CRABHIVE's own |
 |---|--:|--:|--:|--:|--:|
 | badge: flat logo shapes | **33.1** | 98.1 | 221 | 221 | 2,044 |
 | glow: soft light, tiny dots | **46.7** | 203 | 134 | 157 | 2,336 |
+| icon: CRABHIVE's app icon, small | **13.6** | 26.5 | 38.4 | 43.9 | 287 |
 | ink: thousands of pen strokes | **44.0** | 220 | 669 | 767 | 2,690 |
+| portrait: a generated picture, fine hair | **77.9** | 304 | 3,221 | 4,832 | 2,543 |
 | poster: heavy grain, the hardest | **104** | 372 | 5,970 | 6,952 | 3,292 |
 | valley: a stand-in for a photo | **123** | 591 | 506 | 14,816 | 3,819 |
 
 Middle time of up to 20 runs, from pixels in memory to finished SVG text. Reading and decoding the picture is not counted for anyone. Pincher and CRABHIVE's tracer were asked for 96 colours. vtracer 1.1.0 ran at its default settings and at its finest.
 
-- **On every core**, Pincher was the fastest on all five pictures: 2.8 to 57 times faster than vtracer's default, and 31 to 61 times faster than the JavaScript tracer inside CRABHIVE that it grew out of.
-- **On one core**, which is all vtracer uses, it is mixed. Pincher won on badge, ink and poster. It lost to both vtracer settings on glow, and to the default on valley.
+- **On every core**, Pincher was the fastest on all seven pictures: 2.8 to 57 times faster than vtracer's default, and 21 to 61 times faster than the JavaScript tracer inside CRABHIVE that it grew out of.
+- **On one core**, which is all vtracer uses, it is mixed. Pincher won on badge, icon, ink, portrait and poster. It lost to both vtracer settings on glow, and to the default on valley.
 
 Not all of that is Blood. Much of it is doing the work in a better order, and several pixels at a time.
 
 <details>
-<summary><b>How close is the drawing?</b> Closer than vtracer's default on all five pictures</summary>
+<summary><b>How close is the drawing?</b> Closer than vtracer's default on all seven pictures</summary>
 <br>
 
 To check that the speed doesn't cost accuracy, each SVG was drawn again by a separate program, [resvg](https://github.com/linebender/resvg), and compared with the original. About 2.3 is a difference you can just see.
@@ -159,7 +165,9 @@ To check that the speed doesn't cost accuracy, each SVG was drawn again by a sep
 |---|--:|--:|--:|--:|
 | badge | 0.20 | 0.59 | 0.63 | 0.17 |
 | glow | 1.76 | 25.31 | 24.98 | 1.75 |
+| icon | 0.60 | 1.24 | 1.28 | 0.51 |
 | ink | 2.29 | 4.98 | 5.02 | 2.27 |
+| portrait | 5.19 | 9.89 | 8.82 | 5.25 |
 | poster | 9.21 | 10.42 | 9.75 | 9.78 |
 | valley | 1.28 | 4.86 | 1.09 | 1.40 |
 
@@ -175,7 +183,9 @@ On glow, vtracer keeps almost none of the soft light, so its time there buys a v
 |---|--:|--:|--:|--:|
 | badge | 13 kB | 15 kB | 14 kB | 965 kB |
 | glow | 694 kB | 72 kB | 165 kB | 2.4 MB |
+| icon | 60 kB | 41 kB | 54 kB | 512 kB |
 | ink | 1.9 MB | 1.5 MB | 1.9 MB | 12.1 MB |
+| portrait | 11.6 MB | 2.8 MB | 5.0 MB | 21.0 MB |
 | poster | 7.0 MB | 1.3 MB | 9.2 MB | 15.1 MB |
 | valley | 4.7 MB | 39 kB | 10.3 MB | 8.8 MB |
 
@@ -204,9 +214,11 @@ Potrace wins on all three. Pincher also has to decode a PNG here, while Potrace 
 sh bench/run.sh
 ```
 
-It draws the test pictures, runs every tool and writes the tables. It needs Node 22.2 or later, and Python 3 with pip. The full numbers, with the fastest and slowest runs, are in [bench/results.md](bench/results.md).
+It gets the test pictures ready, runs every tool and writes the tables. It needs Node 22.2 or later, and Python 3 with pip. The full numbers, with the fastest and slowest runs, are in [bench/results.md](bench/results.md).
 
-They come from one machine, a Ryzen 9 5950X running Linux under Windows with 12 threads, on 26 December 2026. The pictures were drawn by our own script, so try yours too. CRABHIVE's tracer is not public, so you cannot rerun that column.
+They come from one machine, a Ryzen 9 5950X running Linux under Windows with 12 threads. The five drawn pictures were timed on 26 December 2026. We ran them all again a day later, after the latest change to the tracing code: the drawings were identical, Pincher's times on 12 threads moved by about 3% at most, and it was 31.9 to 61.1 times faster than CRABHIVE's tracer. The icon and the portrait were added that day. A second run of the icon gave 20 times instead of 21.
+
+Our own script draws the five, so we added two real ones: CRABHIVE's app icon and the portrait from the top of this page. None of the seven is a photo taken with a camera, so try yours too. CRABHIVE's tracer is not public, so you cannot rerun that column.
 
 </details>
 
@@ -222,19 +234,24 @@ The work is split the same way however many cores you have, so the same picture 
 
 ## What is tested
 
-- **No gaps.** `node bench/seams.mjs drawing.svg` proves that every edge is used once by each neighbour, and that the areas add up to exactly 100% of the picture.
+The tests run on fourteen pictures. Eleven are drawn by our own script. The other three are CRABHIVE's logo, its app icon and the portrait above.
+
+- **No gaps.** `node bench/seams.mjs drawing.svg` proves that every edge is used exactly once by each neighbour, and that the areas add up to exactly 100% of the picture, see-through parts included.
+- **Clean outlines.** `node bench/alpha.mjs` paints see-through drawings at their own size and four times larger, and compares the opacity with the picture's. Nothing may be painted outside the outline.
+- **Your picture is safe.** `sh bench/cli.sh` tries to make Pincher write over the picture it was given, by its own name, another path or a link. It refuses each time.
 - **Same bytes** on 1, 2 and 12 threads, ten runs each.
 - **Bad input.** Cut-off, damaged, empty, one-pixel and 52 megapixel files give a drawing or a clear message, never a crash or a hang.
-- **The tests are tested.** `blood test` runs them. Four rules were broken on purpose, one at a time, and each time a test failed.
+- **The tests are tested.** `blood test` runs them. The rules were broken on purpose, one at a time, and each time a test failed.
 
 ## When to use something else
 
 - **You need the smallest file.** Rich pictures at 96 colours can run to several megabytes. [vtracer](https://github.com/visioncortex/vtracer)'s default is usually smaller.
 - **Your picture is pure black and white.** Use [Potrace](https://potrace.sourceforge.net).
 - **You want a messy logo cleaned up.** Pincher draws what is in the picture, noise included.
+- **Your picture has soft shadows or glass over nothing.** Each pixel is either drawn or see-through, so half see-through parts turn solid or disappear.
 
 ## License
 
-The code is [MIT](LICENSE). The CRABHIVE name, the crab, and the portrait shown in the pictures and the ad are not part of that license.
+The code is [MIT](LICENSE). The CRABHIVE name, the crab and the portrait are not part of that license. They are in this repo, in `bench/real` and `art`, so that anyone can run the tests and remake the ad.
 
 Pincher is not affiliated with Blood or Anomaly.

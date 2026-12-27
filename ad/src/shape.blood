@@ -89,7 +89,7 @@ fn read_svg(text: [u8], cx: f32, cy: f32, k: f32) -> Vec<Shape> {
         let ink = if flat { hex(colour(text, i + 2)) } else { hex(last[0]).mix(hex(last[1]), 0.5) }
         while !(text[i] == 'd' && text[i + 1] == '=') { i = i + 1 }
         i = i + 3
-        // The backdrop is the only path that starts with a capital.
+        // Only the backdrop, and what is cut off, start with a capital.
         if text[i] == 'M' { continue }
         let s = Shape.new(ink)
         let x: f32 = 0.0
