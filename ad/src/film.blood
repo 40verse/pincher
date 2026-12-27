@@ -339,21 +339,6 @@ fn Film.shade(mut f: Film, lib: Lib, s: Stage, cam: Lens, sun: Lens, sky: Lens, 
                 rough = 0.09
                 shine = 0.06
             }
-            if mat.kind == TEAR && front {
-                // Round all the way about, from the tip to the belly.
-                let y = std.f32.max(-0.9999, std.f32.min(0.9999, ly / prop.ky))
-                let across = std.f32.sqrt(1.0 - y * y)
-                let half = std.f32.sqrt((1.0 - y) * 0.5)
-                let belly = half * std.f32.sqrt(half)
-                let u = std.f32.max(-0.995, std.f32.min(0.995, lx / prop.kx / std.f32.max(0.0001, across * belly)))
-                let slope = (y * belly + 0.75 * across * std.f32.sqrt(half) * std.f32.sqrt((1.0 + y) * 0.5)) / std.f32.max(0.001, across)
-                n = prop.m.x.by(u).add(prop.m.y.by(slope)).add(prop.m.z.by(std.f32.sqrt(1.0 - u * u))).unit()
-                // The light that went in at the top left comes out low on the right.
-                let out = std.f32.max(0.0, u * 0.55 - n.dot(prop.m.y) * 0.75 + 0.15)
-                ink = hex(0xd2142e).mix(hex(0x5e0612), u * u * 0.75).mix(hex(0xff3a48), std.f32.min(1.0, out * out * 0.9))
-                rough = 0.07
-                shine = 0.06
-            }
             if (mat.kind == CARD || mat.kind == SOAK) && !front { ink = v(0.05, 0.035, 0.03) }
             if front && (mat.kind == CARD || mat.kind == PAPER || mat.kind == SOAK) {
                 let tex = lib.tex[mat.tex.to_u64()]

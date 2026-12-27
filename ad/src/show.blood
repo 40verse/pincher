@@ -10,34 +10,34 @@ const NEW_TIME: f32 = 0.1227
 
 /// When each part starts. The cuts come a moment early, so things land on the beat,
 /// and the beats leave room for the voice. The film opens on a drop, which lands here.
-const LAND: f32 = 0.75
-const CLAIM: f32 = 1.5
+const LAND: f32 = 1.0
+const CLAIM: f32 = 2.5
 /// How long after that each blow comes.
 const BLOWS: [f32; 4] = [0.0, 0.5, 1.25, 2.0]
-const NAME: f32 = 5.0
-const REVEAL: f32 = 6.25
-const TOOL: f32 = 7.0
-const WHY: f32 = 9.5
+const NAME: f32 = 6.0
+const REVEAL: f32 = 8.25
+const TOOL: f32 = 9.0
+const WHY: f32 = 11.5
 const SAID: [f32; 4] = [0.0, 1.5, 2.5, 4.0]
 /// In on the picture's eye, as a PNG. The words, the claw, and closer still.
-const ZOOM: f32 = 15.0
-const ASK: f32 = 16.0
-const SNAP: f32 = 18.0
-const CLOSER: f32 = 18.5
-const BACK: f32 = 20.0
+const ZOOM: f32 = 17.0
+const ASK: f32 = 18.0
+const SNAP: f32 = 20.0
+const CLOSER: f32 = 20.5
+const BACK: f32 = 22.0
 /// The words, the drop, and in on the eye again.
-const TURN: f32 = 21.0
-const DROP: f32 = 22.0
-const LAST: f32 = 24.0
-const DEED: f32 = 26.0
-const SIGN: f32 = 26.75
-const RACE: f32 = 30.0
-const NUMBER: f32 = 34.5
-const ANY: f32 = 38.0
+const TURN: f32 = 23.0
+const DROP: f32 = 24.0
+const LAST: f32 = 26.0
+const DEED: f32 = 28.0
+const SIGN: f32 = 28.75
+const RACE: f32 = 32.0
+const NUMBER: f32 = 36.5
+const ANY: f32 = 40.0
 const ROWS: [f32; 4] = [0.0, 0.5, 1.25, 2.5]
-const CRAB: f32 = 42.5
-const WHOLE: f32 = 44.0
-const END: f32 = 47.5
+const CRAB: f32 = 44.5
+const WHOLE: f32 = 46.0
+const END: f32 = 51.5
 const EARLY: f32 = 0.05
 /// How much faster the signature is written than the hand wrote it.
 const PEN: f32 = 1.0
@@ -51,8 +51,6 @@ struct Reel {
     drop: u32,
     /// The same, with a finer edge, for the one seen close.
     dew: u32,
-    /// One with a tail, for the opening.
-    tear: u32,
     crab: Vec<Tile>,
     /// Where each traced picture's shapes sit in the library.
     palm: (u64, u64),
@@ -163,8 +161,7 @@ fn jolt(t: f32, at: f32, much: f32) -> V {
 fn Reel.stage(s: Reel, when: f32, tick: f32, wide: bool) -> Stage {
     let st = new_stage()
     let t = std.f32.min(when, s.stop)
-    if t < CLAIM - EARLY { s.drip(t, wide, mut st) }
-    else if t < NAME - EARLY { s.claim(t, wide, mut st) }
+    if t < NAME - EARLY { s.claim(t, wide, mut st) }
     else if t < WHY - EARLY { s.name(t, wide, mut st) }
     else if t < DEED - EARLY { s.why(t, wide, mut st) }
     else if t < RACE - EARLY { s.deed(t, wide, mut st) }
@@ -175,57 +172,51 @@ fn Reel.stage(s: Reel, when: f32, tick: f32, wide: bool) -> Stage {
     st
 }
 
-// One drop, slow at first. It lands, and the red comes up to meet you.
+// One drop. The camera goes down with it, and it lands in the pool: see pour.blood and gloss.blood.
 
-fn Reel.drip(s: Reel, t: f32, wide: bool, mut st: Stage) {
+/// How many frames the opening has, and the first one with the drop in the pool.
+fn opening() -> u64 { ((CLAIM - EARLY) * 60.0 + 0.5).to_u64() }
+fn first_wet() -> u64 { (LAND * 60.0 + 0.5).to_u64() }
+
+/// The falling drop at `t`: it lets go at the start, in slow motion, and has almost stopped ringing when it lands.
+fn falling(t: f32) -> Drop { Drop.new(std.f32.pow(t / LAND, 1.5), 0.8625, 1.95) }
+
+/// How fast it comes down at first, and when it lands, in drops a second.
+const SLOW: f32 = 0.8
+const FAST: f32 = 6.0
+
+/// How high its middle is above the pool.
+fn high_at(t: f32) -> f32 {
+    let left = LAND - t
+    0.5 * falling(LAND).foot() + 0.03 + FAST * left - (FAST - SLOW) / LAND * left * left * 0.5
+}
+
+/// The splash slows down as it opens: how far it has come, in the time a drop takes to fall its own width.
+fn splash_times() -> Vec<f32> {
+    let out = Vec.new<f32>()
+    for n in first_wet()..opening() {
+        let u = n.to_f32() / 60.0 - LAND
+        out.push(3.5 * u + (FAST - 3.5) / 5.0 * (1.0 - std.f32.exp(u * -5.0)))
+    }
+    out
+}
+
+fn shot_at(t: f32, wide: bool) -> Shot {
     let u = t - LAND
-    let fall = std.f32.pow(ramp(t, -0.20, LAND), 2.6)
-    let r: f32 = if wide { 0.140 } else { 0.195 }
-    let high: f32 = if wide { 0.36 } else { 0.56 }
-    st.open = if wide { 0.32 } else { 0.5 }
-    let dive = ramp(u, 0.22, CLAIM - LAND - EARLY)
-    dive = dive * dive
-    st.eye = v(0.0, -1.02, 0.62).mix(v(0.0, -0.34, 0.50), dive).add(jolt(t, LAND, 0.022))
-    st.look = v(0.0, 0.0, high * 0.60 * (1.0 - fall) + 0.02)
-    st.reach = 40.0
-    st.back = v(0.80, 0.74, 0.62)
-    let gap = st.look.sub(st.eye)
-    st.focus = std.f32.sqrt(gap.dot(gap))
-    st.iris = 0.010
-    st.sun = v(-0.75, 0.35, 0.85)
-    st.key = v(2.5, 2.36, 2.24)
-    st.high = v(0.38, 0.36, 0.36)
-    st.low = v(0.24, 0.20, 0.20)
-    st.panels = [
-        panel(v(-0.75, -0.55, 0.75), 0.26, 0.60, v(7.0, 6.7, 6.4)),
-        panel(v(0.95, -0.35, 0.35), 0.10, 0.9, v(4.6, 4.0, 3.8)),
-        panel(v(0.25, 0.90, 0.42), 0.55, 0.035, v(5.0, 4.6, 4.4)),
-    ]
-    st.props.push(slab(put(v(0.0, 0.0, -0.1)), 40.0, 40.0, 0.1, rock(0xe6d9c2, WET)))
-
-    // It faces the camera, tail up.
-    if u < 0.07 {
-        let p = v(0.0, 0.0, high * (1.0 - fall) + r * fall - 36.0 * r * std.f32.max(0.0, u))
-        st.props.push(Prop { shape: s.tear, kx: r * (1.0 - 0.08 * fall), ky: r * (1.0 + 0.16 * fall), ..slab(facing(st.eye, p), 0.0, 0.0, 0.002, Mat { kind: TEAR, ..ink(0xb00d22, 0.08) }) })
-    }
-    if u <= 0.0 { return }
-    for i in 0..70 {
-        let a = chance(i, 170) * 6.2832
-        let out = 0.22 + 1.05 * chance(i, 171)
-        let p = v(std.f32.cos(a) * (r * 0.5 + out * u), std.f32.sin(a) * (r * 0.5 + out * u), (0.6 + 2.0 * chance(i, 172)) * u - 5.2 * u * u)
-        if p.z < 0.0 { continue }
-        st.props.push(s.bead(st.eye, p, 0.003 + 0.021 * chance(i, 173) * chance(i, 174)))
-    }
-    let flood = smooth(u, 0.30, 0.74)
-    let list = Vec.new<Blot>()
-    list.push(Blot { x: 0.0, y: 0.0, r: r * (0.95 + 0.45 * smooth(u, 0.02, 0.30)) + 1.3 * flood * flood, t: LAND, dx: 0.0, dy: 0.0, run: 0.0, tile: NONE })
-    for i in 0..34 {
-        let a = i.to_f32() * 2.39996
-        let d = r * (1.5 + 2.6 * chance(i, 175))
-        let k = chance(i, 176)
-        list.push(Blot { x: std.f32.cos(a) * d, y: std.f32.sin(a) * d, r: 0.004 + 0.022 * k * k, t: LAND + 0.04 + 0.16 * chance(i, 177), dx: 0.0, dy: 0.0, run: 0.0, tile: NONE })
-    }
-    st.wet = Wet { list: move list, now: t, keep: 170.0, lip: 0.024, set: 0.0, size: 1.0, vivid: 0.30 }
+    let high = high_at(std.f32.min(t, LAND))
+    // Beside the drop at first, then back and up a little as the pool comes in.
+    let down = smooth(t, LAND * 0.25, LAND + 0.10)
+    let near = if wide { v(0.0, -4.6, high + 0.10) } else { v(0.0, -4.9, high + 0.10) }
+    // Close for the landing, and back again as the crown grows.
+    let far = (if wide { v(0.0, -5.6, 1.7) } else { v(0.0, -5.8, 2.0) }).mix(if wide { v(0.0, -7.4, 2.5) } else { v(0.0, -10.2, 3.6) }, smooth(u, 0.0, 1.0))
+    let eye = near.mix(far, down)
+    let look = v(0.0, 0.0, (high - (if wide { 0.05 } else { 0.15 })) * (1.0 - down) + (if wide { 0.62 } else { 0.55 }) * down)
+    // A slow push in while the crown opens, and then right into the red.
+    eye = eye.mix(look, 0.10 * ramp(u, 0.0, CLAIM - LAND))
+    let dive = ramp(t, CLAIM - 0.30, CLAIM - EARLY + 0.02)
+    eye = eye.mix(v(0.0, -0.9, 0.55), dive * dive * dive)
+    let hit = jolt(t, LAND, 0.05)
+    Shot { eye: eye.add(v(hit.x, 0.0, hit.y)), look: look.add(v(hit.x, 0.0, hit.y)), open: if wide { 0.32 } else { 0.42 }, iris: 0.05, high: if u < 0.0 { high } else { 0.0 } }
 }
 
 /// Stands at `p`, turned to the eye, its top up off the wall.
@@ -364,7 +355,7 @@ fn Reel.why(s: Reel, t: f32, wide: bool, mut st: Stage) {
         tape(mut st.props, s.slab, words[i], x + off * off * 3.2, y, big, 0.035, if i >= 2 { RED } else { BLACK }, BONE)
     }
     s.call(mut st, t, "NOW LET'S VECTORIZE THIS.", ASK, SNAP + 0.75, wide, RED)
-    s.call(mut st, t, "NOW RECOLOR IT.", TURN, DROP + 1.0, wide, RED)
+    s.call(mut st, t, "LET'S RECOLOR IT.", TURN, DROP + 1.0, wide, RED)
     // What is on screen: pixels, and then shapes.
     let png = t < SNAP
     if t > ZOOM + 0.75 && t < BACK + 0.35 {
@@ -763,10 +754,19 @@ fn Reel.name(s: Reel, t: f32, wide: bool, mut st: Stage) {
     st.props.push(slab(put(v(0.0, 0.0, -0.1)), 4.0, 4.0, 0.1, rock(0x1d1011, WALL)))
 
     if who {
-        if wide { line_in(mut st.props, s.tall, t, "CRABHIVE PRESENTS", 0.0, -0.10, 1.50, 0.10, NAME, BONE) }
-        else {
-            line_in(mut st.props, s.tall, t, "CRABHIVE", 0.0, 0.24, 0.92, 0.10, NAME, BONE)
-            line_in(mut st.props, s.tall, t, "PRESENTS", 0.0, -0.27, 0.92, 0.10, NAME + 0.5, BONE)
+        let f = s.tall
+        let wet = Mat { rough: 0.16, ..ink(0xa00a1c, 0.16) }
+        if wide {
+            let k = 1.30 / f.width("CRABHIVE MAKES A")
+            let a = k * f.width("CRABHIVE")
+            let b = k * f.width("MAKES A")
+            line_in(mut st.props, f, t, "CRABHIVE", a * 0.5 - 0.65, 0.05, a, 0.10, NAME, BONE)
+            line_in(mut st.props, f, t, "MAKES A", 0.65 - b * 0.5, 0.05, b, 0.10, NAME + 0.5, BONE)
+            made_of(mut st.props, f, t, "BLOOD OFFERING", 0.0, -0.36, 1.30, 0.12, NAME + 1.0, wet)
+        } else {
+            line_in(mut st.props, f, t, "CRABHIVE", 0.0, 0.32, 0.92, 0.10, NAME, BONE)
+            line_in(mut st.props, f, t, "MAKES A", 0.0, 0.06, 0.40, 0.08, NAME + 0.5, BONE)
+            made_of(mut st.props, f, t, "BLOOD OFFERING", 0.0, -0.27, 0.96, 0.12, NAME + 1.0, wet)
         }
         return
     }
@@ -817,12 +817,12 @@ fn Reel.name(s: Reel, t: f32, wide: bool, mut st: Stage) {
     // What it is, and where.
     let g = s.slab
     if wide {
-        line_in(mut st.props, g, t, "CRABHIVE PRESENTS", 0.0, 0.435, 0.72, 0.03, NAME, BONE)
-        line_in(mut st.props, g, t, "AN SVG VECTORIZATION TOOL.", 0.0, -0.365, w, 0.045, TOOL, BONE)
+        line_in(mut st.props, g, t, "CRABHIVE MAKES A BLOOD OFFERING WITH", 0.0, 0.435, 1.20, 0.03, NAME, BONE)
+        line_in(mut st.props, g, t, "AN SVG VECTORIZER.", 0.0, -0.385, 1.30, 0.045, TOOL, BONE)
     } else {
-        line_in(mut st.props, g, t, "CRABHIVE PRESENTS", 0.0, 0.79, 0.72, 0.045, NAME, BONE)
-        line_in(mut st.props, g, t, "AN SVG", 0.0, -0.215, 0.60, 0.06, TOOL, BONE)
-        line_in(mut st.props, g, t, "VECTORIZATION TOOL.", 0.0, -0.345, w, 0.045, TOOL + 1.0, BONE)
+        line_in(mut st.props, g, t, "CRABHIVE MAKES A BLOOD OFFERING WITH", 0.0, 0.79, 0.96, 0.035, NAME, BONE)
+        line_in(mut st.props, g, t, "AN SVG", 0.0, -0.215, 0.56, 0.06, TOOL, BONE)
+        line_in(mut st.props, g, t, "VECTORIZER.", 0.0, -0.425, 0.92, 0.055, TOOL + 1.25, BONE)
     }
 }
 
@@ -948,7 +948,7 @@ fn Reel.whole(s: Reel, t: f32, wide: bool, mut st: Stage) {
     let near = mid.add(v(0.10, -0.98, 0.56))
     let front = v((-0.18 + 0.22 * slow) * far * 0.5, -0.10 * far * 0.5, far * (1.05 - 0.05 * slow))
     st.look = mid.add(v(0.0, -0.02, 0.0)).mix(v(0.0, 0.0, 0.02), rise)
-    st.eye = near.mix(front, rise).add(v(0.0, -0.25, 0.10).by(std.f32.sin(rise * 3.14159))).add(jolt(t, WHOLE, 0.05)).add(jolt(t, WHOLE + 0.5, 0.02))
+    st.eye = near.mix(front, rise).add(v(0.0, -0.25, 0.10).by(std.f32.sin(rise * 3.14159))).add(jolt(t, WHOLE, 0.05)).add(jolt(t, WHOLE + 0.5, 0.02)).add(jolt(t, WHOLE + 1.5, 0.03)).add(jolt(t, WHOLE + 3.0, 0.04))
     let gap = st.look.sub(st.eye)
     st.focus = std.f32.sqrt(gap.dot(gap))
     st.iris = 0.012 - 0.004 * rise
@@ -989,20 +989,32 @@ fn Reel.whole(s: Reel, t: f32, wide: bool, mut st: Stage) {
 
     let g = s.slab
     if wide {
-        line_in(mut st.props, g, t, "PRESENTED BY CRABHIVE. OPEN SOURCE.", 0.0, -0.235, 1.24, 0.05, WHOLE + 0.5, BONE)
-        line_in(mut st.props, g, t, "GITHUB.COM/40VERSE/PINCHER", 0.0, -0.380, 1.24, 0.05, WHOLE + 0.75, 0xe51a34)
+        let w: f32 = 1.42
+        let k = w / g.width("NOW AVAILABLE IN OPEN SOURCE.")
+        let a = k * g.width("NOW AVAILABLE")
+        let b = k * g.width("IN OPEN SOURCE.")
+        line_in(mut st.props, g, t, "NOW AVAILABLE", (a - w) * 0.5, -0.225, a, 0.06, WHOLE + 0.5, BONE)
+        line_in(mut st.props, g, t, "IN OPEN SOURCE.", (w - b) * 0.5, -0.225, b, 0.06, WHOLE + 1.5, BONE)
+        line_in(mut st.props, g, t, "GITHUB.COM/40VERSE/PINCHER", 0.0, -0.360, 1.20, 0.05, WHOLE + 3.0, 0xe51a34)
+        line_in(mut st.props, g, t, "PRESENTED BY CRABHIVE.", 0.0, -0.455, 0.56, 0.03, WHOLE + 3.0, BONE)
     } else {
-        line_in(mut st.props, g, t, "PRESENTED BY CRABHIVE.", 0.0, -0.150, 0.96, 0.05, WHOLE + 0.5, BONE)
-        line_in(mut st.props, g, t, "FREE. OPEN SOURCE.", 0.0, -0.287, 0.96, 0.05, WHOLE + 0.5, BONE)
-        line_in(mut st.props, g, t, "GITHUB.COM/40VERSE/PINCHER", 0.0, -0.420, 0.96, 0.05, WHOLE + 0.75, 0xe51a34)
+        line_in(mut st.props, g, t, "NOW AVAILABLE", 0.0, -0.160, 0.96, 0.06, WHOLE + 0.5, BONE)
+        line_in(mut st.props, g, t, "IN OPEN SOURCE.", 0.0, -0.318, 0.96, 0.06, WHOLE + 1.5, BONE)
+        line_in(mut st.props, g, t, "GITHUB.COM/40VERSE/PINCHER", 0.0, -0.462, 0.96, 0.05, WHOLE + 3.0, 0xe51a34)
+        line_in(mut st.props, g, t, "PRESENTED BY CRABHIVE.", 0.0, -0.568, 0.56, 0.03, WHOLE + 3.0, BONE)
     }
 }
 
 /// A line of letters as wide as `w`, with its middle at `x`, that lands at the moment `at`.
 fn line_in(mut ps: Vec<Prop>, g: Font, t: f32, text: str, x: f32, y: f32, w: f32, th: f32, at: f32, c: u32) {
+    made_of(mut ps, g, t, text, x, y, w, th, at, Mat { rough: 0.40, grit: 0.05, ..ink(c, 0.4) })
+}
+
+/// The same, in any material.
+fn made_of(mut ps: Vec<Prop>, g: Font, t: f32, text: str, x: f32, y: f32, w: f32, th: f32, at: f32, mat: Mat) {
     if t < at - EARLY { return }
     let k = w / g.width(text)
-    let p = slab(put(ZERO), 0.0, 0.0, th, Mat { rough: 0.40, grit: 0.05, ..ink(c, 0.4) })
+    let p = slab(put(ZERO), 0.0, 0.0, th, mat)
     p.bev = 0.002
     set_line(mut ps, g, text, k, k, put(v(x - w * 0.5, y, std.f32.max(0.0, at - t) / EARLY * 0.5)), p)
 }

@@ -1,0 +1,444 @@
+namespace ad
+
+// The opening shot is photographed rather than painted: every ray is followed
+// into the liquid and out again. Thin blood lets light through and glows, thick
+// blood swallows it, and the shine is the reflection of large, soft lamps.
+
+/// The liquid at one moment, in cells. Before the drop lands it is a shape and
+/// a flat pool; after that it is what `pour` worked out.
+struct Splash {
+    w: u64,
+    h: u64,
+    /// Cells to a drop, and how high the still pool stands.
+    fine: f32,
+    deep: f32,
+    /// How full each spot is, smoothed, less the level of the surface. Before the landing, how high the pool ripples.
+    f: Vec<f32>,
+    /// For each block of 8 cells a side: how many blocks away the surface is at least.
+    far: Vec<u8>,
+    drop: Drop,
+    mid: V,
+}
+
+const LEVEL: f32 = 0.42
+const BLOCK: u64 = 8
+/// How far the ripples reach before the landing, in cells.
+const RIPPLES: u64 = 302
+
+/// The moments before it lands: the drop's middle is `high` drops above the pool.
+fn Splash.falling(drop: Drop, high: f32, t: f32) -> Splash {
+    let f = Vec.with_capacity<f32>(RIPPLES * RIPPLES)
+    let half = (RIPPLES / 2).to_f32()
+    // The pool lies almost still until the drop is right over it.
+    let tall = 64.0 * (0.12 + 0.88 * smooth(t, -0.12, 0.0))
+    for y in 0..RIPPLES { for x in 0..RIPPLES { f.push(ripple((x.to_f32() - half) / 64.0, (y.to_f32() - half) / 64.0, t) * tall) } }
+    Splash { w: 0, h: 0, fine: 64.0, deep: 0.0, f: move f, far: [], drop: Drop { r: drop.r.clone() }, mid: v(0.0, 0.0, high * 64.0) }
+}
+
+/// Reads what `pour` wrote: the box's width and the cells to a drop, then every cell.
+fn Splash.read(all: [u8]) -> Splash needs { std.tasks.Tasks } {
+    let w = all[0].to_u64() + all[1].to_u64() * 256
+    let fine = all[2].to_f32()
+    let raw = all[4..all.len()]
+    let n = w * w
+    let h = raw.len() / n
+    let a: Vec<f32> = Vec.filled(n * h, 0.0)
+    let b: Vec<f32> = Vec.filled(n * h, 0.0)
+    // One soft pass along each way takes the steps out of the cells.
+    std.tasks.par_for_chunks_mut(mut a, n, |z, mut o| {
+        let lo = if z == 0 { 0 } else { z - 1 }
+        let hi = std.num.min(z + 1, h - 1)
+        for c in 0..n { o[c] = (raw[lo * n + c].to_f32() + 2.0 * raw[z * n + c].to_f32() + raw[hi * n + c].to_f32()) / 1020.0 }
+    })
+    let a_ = a.view_of()
+    std.tasks.par_for_chunks_mut(mut b, n, |z, mut o| {
+        for y in 0..w {
+            let lo = if y == 0 { 0 } else { y - 1 }
+            let hi = std.num.min(y + 1, w - 1)
+            for x in 0..w { o[y * w + x] = (a_[(z * w + lo) * w + x] + 2.0 * a_[(z * w + y) * w + x] + a_[(z * w + hi) * w + x]) * 0.25 }
+        }
+    })
+    let b_ = b.view_of()
+    std.tasks.par_for_chunks_mut(mut a, n, |z, mut o| {
+        for y in 0..w { for x in 0..w {
+            let at = (z * w + y) * w
+            o[y * w + x] = (b_[at + (if x == 0 { 0 } else { x - 1 })] + 2.0 * b_[at + x] + b_[at + std.num.min(x + 1, w - 1)]) * 0.25 - LEVEL
+        } }
+    })
+    let bw = w / BLOCK
+    let bh = (h + BLOCK - 1) / BLOCK
+    let far: Vec<u8> = Vec.filled(bw * bw * bh, 0)
+    let f = a.view_of()
+    std.tasks.par_for_chunks_mut(mut far, bw * bw, |k, mut o| {
+        for j in 0..bw { for i in 0..bw {
+            let wet: bool = false
+            let air: bool = false
+            for z in (if k == 0 { 0 } else { k * BLOCK - 1 })..std.num.min(k * BLOCK + BLOCK + 1, h) {
+                for y in (if j == 0 { 0 } else { j * BLOCK - 1 })..std.num.min(j * BLOCK + BLOCK + 1, w) {
+                    for x in (if i == 0 { 0 } else { i * BLOCK - 1 })..std.num.min(i * BLOCK + BLOCK + 1, w) {
+                        if f[(z * w + y) * w + x] > 0.0 { wet = true } else { air = true }
+                    }
+                }
+            }
+            o[j * bw + i] = if wet && air { 0 } else { 200 }
+        } }
+    })
+    // Each block is at most one further than the nearest beside it. There and back again.
+    for way in 0..2 { for at_ in 0..far.len() {
+        let at = if way == 0 { at_ } else { far.len() - 1 - at_ }
+        let k = at / (bw * bw)
+        let j = at / bw % bw
+        let i = at % bw
+        let best = far[at]
+        for q in 0..13 {
+            let dx = (q % 3).to_i64() - 1
+            let dy = (q / 3 % 3).to_i64() - 1
+            let dz = (q / 9).to_i64() - 1
+            let s: i64 = if way == 0 { 1 } else { -1 }
+            let x = i.to_i64() + s * dx
+            let y = j.to_i64() + s * dy
+            let z = k.to_i64() + s * dz
+            if x < 0 || y < 0 || z < 0 || x >= bw.to_i64() || y >= bw.to_i64() || z >= bh.to_i64() { continue }
+            best = std.num.min(best, far[(z.to_u64() * bw + y.to_u64()) * bw + x.to_u64()] + 1)
+        }
+        far[at] = best
+    } }
+    // Where the surface stands out at the corner, where nothing has happened yet.
+    let deep = SPLASH.deep * fine + 1.0
+    for z in 1..h - 1 {
+        let lo = a[(z * w + 2) * w + 2]
+        let hi = a[((z + 1) * w + 2) * w + 2]
+        if lo > 0.0 && hi <= 0.0 { deep = z.to_f32() + 0.5 + lo / (lo - hi) }
+    }
+    Splash { w, h, fine, deep, f: move a, far: move far, drop: Drop { r: [] }, mid: ZERO }
+}
+
+/// The liquid's level at a spot, more than nothing inside it, and how far it is safe to go from there.
+@inline
+fn Splash.at(s: Splash, p: V) -> (f32, f32) {
+    let flat = s.deep - p.z
+    if s.w == 0 {
+        let q = p.sub(s.mid)
+        let r = s.fine * 0.5
+        if std.f32.abs(flat) < 2.0 {
+            let x = p.x + (RIPPLES / 2).to_f32()
+            let y = p.y + (RIPPLES / 2).to_f32()
+            let top = RIPPLES.to_f32() - 1.01
+            if x > 0.0 && y > 0.0 && x < top && y < top {
+                let fx = part(x)
+                let fy = part(y)
+                let at = y.to_u64() * RIPPLES + x.to_u64()
+                flat = flat + (s.f[at] * (1.0 - fx) + s.f[at + 1] * fx) * (1.0 - fy) + (s.f[at + RIPPLES] * (1.0 - fx) + s.f[at + RIPPLES + 1] * fx) * fy
+            }
+        }
+        let d = std.f32.max(flat, s.drop.depth(q.by(1.0 / r)) * r)
+        return (d, std.f32.max(0.4, std.f32.abs(d) * 0.75))
+    }
+    let half = s.w.to_f32() * 0.5
+    let x = p.x + half - 0.5
+    let y = p.y + half - 0.5
+    let z = p.z - 0.5
+    let top = s.w.to_f32() - 1.01
+    if x < 0.0 || y < 0.0 || x >= top || y >= top { return (flat, std.f32.max(0.4, std.f32.min(6.0, std.f32.abs(flat) * 0.9))) }
+    if z >= s.h.to_f32() - 1.01 { return (-1.0, std.f32.max(0.6, z - s.h.to_f32() + 1.5)) }
+    if z < 0.0 { return (1.0, 0.5) }
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let k = z.to_u64()
+    let bw = s.w / BLOCK
+    let safe = s.far[(k / BLOCK * bw + j / BLOCK) * bw + i / BLOCK]
+    let at = (k * s.w + j) * s.w + i
+    // The worked-out patch melts into the still pool round it.
+    let edge = std.f32.min(std.f32.min(x, y), std.f32.min(top - x, top - y))
+    let rim = 0.07 * half
+    if edge < rim && std.f32.abs(flat) < 6.0 {
+        let k = smooth(edge, 1.0, rim)
+        let own = s.f[at] * (1.0 - z + k_(z)) + s.f[at + s.w * s.w] * (z - k_(z))
+        return ((own * 2.0) * k + std.f32.clamp(flat, -1.0, 1.0) * (1.0 - k), 0.5)
+    }
+    if safe > 1 { return (s.f[at], (safe - 1).to_f32() * BLOCK.to_f32()) }
+    let fx = x - i.to_f32()
+    let fy = y - j.to_f32()
+    let fz = z - k.to_f32()
+    let up = at + s.w * s.w
+    let a = (s.f[at] * (1.0 - fx) + s.f[at + 1] * fx) * (1.0 - fy) + (s.f[at + s.w] * (1.0 - fx) + s.f[at + s.w + 1] * fx) * fy
+    let b = (s.f[up] * (1.0 - fx) + s.f[up + 1] * fx) * (1.0 - fy) + (s.f[up + s.w] * (1.0 - fx) + s.f[up + s.w + 1] * fx) * fy
+    (a * (1.0 - fz) + b * fz, if safe > 0 { 1.2 } else { 0.6 })
+}
+
+@inline
+fn k_(z: f32) -> f32 { std.f32.floor(z) }
+
+/// Which way is out of the liquid.
+fn Splash.out(s: Splash, p: V) -> V {
+    let e: f32 = 1.0
+    let g = v(
+        s.at(v(p.x - e, p.y, p.z)).0 - s.at(v(p.x + e, p.y, p.z)).0,
+        s.at(v(p.x, p.y - e, p.z)).0 - s.at(v(p.x, p.y + e, p.z)).0,
+        s.at(v(p.x, p.y, p.z - e)).0 - s.at(v(p.x, p.y, p.z + e)).0,
+    )
+    if g.dot(g) < 1.0e-10 { return v(0.0, 0.0, 1.0) }
+    let n = g.unit()
+    if s.w == 0 || n.z < 0.68 { return n }
+    // Almost level: the cells show as steps in a reflection. How high the liquid stands has no
+    // steps, so the slope comes from that.
+    let half = s.w.to_f32() * 0.5
+    let x = p.x + half - 0.5
+    let y = p.y + half - 0.5
+    let k = std.f32.max(0.0, p.z - 0.5).to_u64()
+    let rim = 0.07 * half + 3.0
+    let top = s.w.to_f32() - rim
+    if x < rim || y < rim || x > top || y > top || k < 4 || k >= s.h { return n }
+    let slope = v((s.stands(x - 2.0, y, k) - s.stands(x + 2.0, y, k)) * 0.25, (s.stands(x, y - 2.0, k) - s.stands(x, y + 2.0, k)) * 0.25, 1.0).unit()
+    n.mix(slope, smooth(n.z, 0.68, 0.84)).unit()
+}
+
+/// How high the liquid stands here, counted from four cells under layer `k` to four above it.
+fn Splash.stands(s: Splash, x: f32, y: f32, k: u64) -> f32 {
+    let fx = part(x)
+    let fy = part(y)
+    let sum: f32 = 0.0
+    for z in k - 4..std.num.min(k + 5, s.h) {
+        let at = (z * s.w + y.to_u64()) * s.w + x.to_u64()
+        sum = sum + (s.f[at] * (1.0 - fx) + s.f[at + 1] * fx) * (1.0 - fy) + (s.f[at + s.w] * (1.0 - fx) + s.f[at + s.w + 1] * fx) * fy + LEVEL
+    }
+    sum
+}
+
+const NOWHERE: f32 = 1.0e9
+
+/// How far a ray goes before it crosses the surface.
+fn Splash.cross_(s: Splash, o: V, d: V, inside: bool) -> f32 {
+    let t: f32 = 0.0
+    let was: f32 = 0.0
+    let floor_ = s.deep - 0.35 * s.fine
+    for _n in 0..700 {
+        let p = o.add(d.by(t))
+        let (f, safe) = s.at(p)
+        if (f > 0.0) != inside && t > 0.0 {
+            let a = was
+            let b = t
+            for _k in 0..7 {
+                let m = (a + b) * 0.5
+                if (s.at(o.add(d.by(m))).0 > 0.0) != inside { b = m } else { a = m }
+            }
+            return (a + b) * 0.5
+        }
+        if inside && p.z < floor_ { return NOWHERE }
+        if !inside && d.z >= 0.0 && p.z > s.deep + s.fine * 0.2 && (if s.w == 0 { p.z > s.mid.z + s.fine * 1.3 } else { p.z > s.h.to_f32() }) { return NOWHERE }
+        if t > s.fine * 60.0 { return NOWHERE }
+        was = t
+        // Nothing but the flat pool this far out.
+        let reach = if s.w > 0 { s.w.to_f32() * 0.5 + 1.0 } else { s.fine }
+        if !inside && (std.f32.abs(p.x) > reach || std.f32.abs(p.y) > reach) && going_away(p, d) {
+            return if d.z < -0.00001 { t + (p.z - s.deep) / (0.0 - d.z) } else { NOWHERE }
+        }
+        t = t + safe
+    }
+    NOWHERE
+}
+
+@inline
+fn going_away(p: V, d: V) -> bool { p.x * d.x + p.y * d.y > 0.0 }
+
+/// A lamp with a sheet of white cloth in front: even, and soft at its edges.
+@inline
+fn cloth(d: V, to: V, r: V, u: V, w: f32, h: f32, edge: f32) -> f32 {
+    let k = d.dot(to)
+    if k <= 0.05 { return 0.0 }
+    let x = std.f32.abs(d.dot(r) / k) / w
+    let y = std.f32.abs(d.dot(u) / k) / h
+    let far = std.f32.max(x, y) * 0.65 + std.f32.sqrt(x * x + y * y) * 0.35
+    let on = 1.0 - smooth(far, 1.0 - edge, 1.0 + edge)
+    // Brightest in the middle, where the bulb is.
+    on * (0.30 + 0.70 * std.f32.exp(-1.8 * (x * x + y * y)))
+}
+
+/// The studio, seen along `d`: dark, with a glowing sheet behind and three lamps.
+struct Studio { lamps: [(V, V, V); 3] }
+
+fn Studio.new() -> Studio {
+    let a = v(-0.15, 0.10, 1.0).unit()
+    let b = v(-1.0, -0.42, 0.42).unit()
+    let c = v(0.95, 0.30, 0.22).unit()
+    let (ar, au) = sides(a)
+    let (br, bu) = sides(b)
+    let (cr, cu) = sides(c)
+    Studio { lamps: [(a, ar, au), (b, br, bu), (c, cr, cu)] }
+}
+
+fn Studio.seen(s: Studio, d: V, lamps: f32) -> V {
+    let a = std.f32.atan2(d.x, d.y)
+    let e = d.z - 0.02
+    let far = a * a / 0.024 + e * e / 0.022
+    let glow = std.f32.exp(far * -1.0)
+    let wide = std.f32.exp(far * -0.30)
+    let out = v(0.007, 0.006, 0.006).add(v(0.085, 0.074, 0.070).by(wide)).add(v(0.62, 0.555, 0.52).by(glow))
+    // The camera never sees the lamps themselves, nor their reflections in the still pool.
+    if lamps <= 0.0 { return out }
+    out = out.add(v(24.0, 23.2, 22.4).by(lamps * cloth(d, s.lamps[0].0, s.lamps[0].1, s.lamps[0].2, 0.46, 0.17, 0.40)))
+    out = out.add(v(28.0, 27.0, 26.0).by(lamps * cloth(d, s.lamps[1].0, s.lamps[1].1, s.lamps[1].2, 0.13, 0.60, 0.40)))
+    out.add(v(34.0, 32.0, 30.5).by(lamps * cloth(d, s.lamps[2].0, s.lamps[2].1, s.lamps[2].2, 0.06, 0.80, 0.40)))
+}
+
+/// How much light is lost on the way through one drop's width, for each colour.
+const THICK: V = V { x: 12.0, y: 110.0, z: 90.0 }
+const BENDS: f32 = 1.38
+/// The colour of blood too deep to see through.
+const SKIN_RED: V = V { x: 0.165, y: 0.0012, z: 0.0030 }
+
+@inline
+fn same(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.015 * b + 0.02 }
+
+@inline
+fn part(x: f32) -> f32 { x - std.f32.floor(x) }
+
+fn luck(mut seed: u32) -> f32 {
+    seed = stir(seed)
+    (seed >> 8).to_f32() / 16777216.0
+}
+
+/// The light that comes back along one ray.
+fn Splash.trace(s: Splash, room: Studio, from_: V, way: V, dice: [f32; 3], mut seed: u32) -> V {
+    let o = from_
+    let d = way
+    let much = v(1.0, 1.0, 1.0)
+    let light_ = ZERO
+    let inside = s.at(o).0 > 0.0
+    // How much of the lamps a ray may see: nothing at first, all of it off the drop or the
+    // crown, and little by way of the still pool, or every lamp would show twice.
+    let lamps: f32 = 0.0
+    for turn in 0..9 {
+        let t = s.cross_(o, d, inside)
+        if inside {
+            let k = std.f32.min(t, s.fine * 2.0) / s.fine
+            much = much.times(v(std.f32.exp(0.0 - THICK.x * k), std.f32.exp(0.0 - THICK.y * k), std.f32.exp(0.0 - THICK.z * k)))
+            if t >= NOWHERE { return light_ }
+        } else if t >= NOWHERE { return light_.add(much.times(room.seen(d, lamps))) }
+        if much.x < 0.004 { return light_ }
+        let p = o.add(d.by(t))
+        let n = s.out(p)
+        let still = std.f32.abs(p.z - s.deep) <= 0.05 * s.fine && p.x * p.x + p.y * p.y >= 6.0 * s.fine * s.fine
+        lamps = if !still { 1.0 } else { lamps * 0.12 }
+        if inside { n = n.by(-1.0) }
+        let c = 0.0 - d.dot(n)
+        if c < 0.0 {
+            // Seen from just behind its edge.
+            n = n.sub(d.by(d.dot(n) * 1.02)).unit()
+            c = std.f32.max(0.001, 0.0 - d.dot(n))
+        }
+        let ratio = if inside { BENDS } else { 1.0 / BENDS }
+        let k2 = 1.0 - ratio * ratio * (1.0 - c * c)
+        let mirror: f32 = 1.0
+        if k2 > 0.0 {
+            let q = std.f32.sqrt(k2)
+            let a = (ratio * c - q) / (ratio * c + q)
+            let b = (c - ratio * q) / (c + ratio * q)
+            mirror = 0.5 * (a * a + b * b)
+        }
+        if !inside {
+            // Blood is cloudy: most of its colour is light that turned round just under the skin.
+            // It is lit by the lamps, and darker where the crown is in the way. Red goes in
+            // deepest, so it creeps a little way round into the shade.
+            let sky = v((luck(mut seed) - 0.5) * 1.3 - 0.35, (luck(mut seed) - 0.5) * 0.9 - 0.25, 1.0).unit()
+            let up = n.dot(sky)
+            let open: f32 = if turn == 0 && up > 0.0 { if s.cross_(p.add(n.by(1.5)), sky, false) < s.fine * 6.0 { 0.30 } else { 1.0 } } else { 0.7 }
+            let side = 0.5 * std.f32.max(0.0, n.dot(room.lamps[1].0)) + 0.35 * std.f32.max(0.0, n.dot(room.lamps[2].0))
+            let red = 0.05 + 0.80 * std.f32.max(0.0, (up + 0.35) / 1.35) * open + side
+            let rest = 0.04 + 0.80 * std.f32.max(0.0, up) * open + side
+            light_ = light_.add(v(much.x * SKIN_RED.x * red, much.y * SKIN_RED.y * rest, much.z * SKIN_RED.z * rest).by(1.0 - mirror))
+        }
+        // Bounce off, or go through: one of the two, and count it for its share.
+        // The rays of one spot take turns at first. That keeps the picture clean.
+        let odds = if mirror >= 1.0 { 1.0f32 } else if turn == 0 { std.f32.max(0.5, mirror) } else if !inside { std.f32.max(0.4, mirror) } else { std.f32.clamp(mirror, 0.05, 0.995) }
+        if (if turn < 3 { dice[turn] } else { luck(mut seed) }) < odds {
+            much = much.by(mirror / odds)
+            d = d.add(n.by(2.0 * c)).unit()
+            o = p.add(n.by(0.35))
+        } else {
+            much = much.by((1.0 - mirror) / (1.0 - odds))
+            d = d.by(ratio).add(n.by(ratio * c - std.f32.sqrt(std.f32.max(0.0, k2)))).unit()
+            o = p.sub(n.by(0.35))
+            inside = !inside
+        }
+    }
+    light_
+}
+
+/// Where the camera stands for the opening, in drops from where the drop lands.
+@derive(Copy)
+struct Shot {
+    eye: V,
+    look: V,
+    open: f32,
+    iris: f32,
+    /// How high the falling drop is.
+    high: f32,
+}
+
+/// The opening at frame `n`.
+fn Film.open_on(mut f: Film, s: Splash, n: u64, many: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let t = n.to_f32() / 60.0
+    let wide = f.w > f.h
+    // The shutter is open for half the frame.
+    f.pour(s, shot_at(t, wide), shot_at(t + 0.5 / 60.0, wide), n, many)
+}
+
+fn Film.pour(mut f: Film, s: Splash, shot: Shot, next: Shot, frame: u64, many: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let room = Studio.new()
+    let w = f.w
+    let h = f.h
+    let zoom = h.to_f32() * 0.5 / shot.open
+    let lines: Vec<f32> = Vec.filled(w * h * 3, 0.0)
+    // Every thread gets lines from all over the picture.
+    std.tasks.par_for_chunks_mut(mut lines, w * 3, |row, mut o| {
+        let y = (row * 37 + 11) % h
+        let seed = (chance(y, frame * 31 + 7) * 4294967000.0).to_u32() | 1
+        for x in 0..w {
+            let sum = ZERO
+            let half = ZERO
+            let done: u64 = 0
+            let jx = luck(mut seed)
+            let jy = luck(mut seed)
+            let jt = luck(mut seed)
+            for n in 0..many {
+                let ax = spread(n, 2) + jx
+                let ay = spread(n, 3) + jy
+                let px = (x.to_f32() + ax - std.f32.floor(ax) - w.to_f32() * 0.5) / zoom
+                let py = (h.to_f32() * 0.5 - y.to_f32() - ay + std.f32.floor(ay)) / zoom
+                let at_ = n.to_f32() + jt * 100.0
+                // Where the camera is by now. A drop still in the air has moved too.
+                let late = luck(mut seed)
+                let from_ = shot.eye.mix(next.eye, late).add(v(0.0, 0.0, (shot.high - next.high) * late))
+                let d0 = shot.look.mix(next.look, late).add(v(0.0, 0.0, (shot.high - next.high) * late)).sub(from_)
+                let focus = std.f32.sqrt(d0.dot(d0))
+                let d = d0.by(1.0 / focus)
+                let r = d.cross(v(0.0, 0.0, 1.0)).unit()
+                let u = r.cross(d)
+                let lr = std.f32.sqrt(luck(mut seed)) * shot.iris
+                let la = luck(mut seed) * 6.2831853
+                let off = r.by(lr * std.f32.cos(la)).add(u.by(lr * std.f32.sin(la)))
+                let aim = from_.add(d.add(r.by(px)).add(u.by(py)).by(focus))
+                let eye = from_.add(off)
+                let c = s.trace(room, eye.by(s.fine).add(v(0.0, 0.0, s.deep)), aim.sub(eye).unit(), [part(at_ * 0.6180340), part(at_ * 0.7548777), part(at_ * 0.5698403)], mut seed)
+                sum = sum.add(v(std.f32.min(c.x, 20.0), std.f32.min(c.y, 20.0), std.f32.min(c.z, 20.0)))
+                done = n + 1
+                // Where the second half of the rays agrees with the first, the spot is finished.
+                if done == 4 || done == 8 || done == 16 {
+                    let was = half
+                    half = sum
+                    if done > 4 && same(was.x * 2.0, sum.x) && same(was.y * 2.0, sum.y) { break }
+                }
+            }
+            let k = many.to_f32() / done.to_f32()
+            o[x * 3] = sum.x * k
+            o[x * 3 + 1] = sum.y * k
+            o[x * 3 + 2] = sum.z * k
+        }
+    })
+    for row in 0..h {
+        let y = (row * 37 + 11) % h
+        for x in 0..w * 3 { f.sum[y * w * 3 + x] = lines[row * w * 3 + x] }
+    }
+    f.develop(many, 0.10, 1.0, ZERO, frame)
+}

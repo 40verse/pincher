@@ -2,12 +2,13 @@
 # Makes the ad. Run the steps in this order:
 #   sh make.sh art     draws the artwork, and Pincher traces it
 #   sh make.sh build   builds the renderer
+#   sh make.sh pour    works out how the drop splashes
 #   sh make.sh sound   writes the soundtrack, and speaks VOICE over it if you set one
 #   sh make.sh tall    1080x1920, or: wide, loop, still
 #
 # Needs Pincher built in ../bin, Blood 0.0.23, Node 22.2 or later, ffmpeg, and
 # FONT set to a copy of SourceCodePro-Regular.ttf for the license page.
-# A full cut is 2,850 frames: about 50 minutes on 12 threads, and 18 GB in
+# A full cut is 3,090 frames: about 75 minutes on 12 threads, and 19 GB in
 # FRAMES while it runs. MANY=8 is a quick look, MANY=32 is the real thing.
 set -e
 cd "$(dirname "$0")"
@@ -75,6 +76,11 @@ case "$1" in
     [ -f package.lock ] || blood pkg lock
     BLOOD_CPU=native blood build ad.main -o bin/ad --opt 3
     ;;
+  pour)
+    # FINE is how many cells the drop is across. 32 is good enough for a look.
+    mkdir -p art/pour
+    ./bin/ad pour art/pour "${FINE:-64}"
+    ;;
   sound)
     # VOICE is a folder with takes 1 to 9, in any format ffmpeg reads.
     if [ -n "$VOICE" ]; then
@@ -85,14 +91,14 @@ case "$1" in
       ./bin/ad sound out
     fi
     ;;
-  tall) frames 1080 1920 0 2850 && film 1080 1920 0 2850 out/pincher-tall.mp4 -i out/pincher-sound.wav $AAC -shortest ;;
-  wide) frames 1920 1080 0 2850 && film 1920 1080 0 2850 out/pincher-wide.mp4 -i out/pincher-sound.wav $AAC -shortest ;;
+  tall) frames 1080 1920 0 3090 && film 1080 1920 0 3090 out/pincher-tall.mp4 -i out/pincher-sound.wav $AAC -shortest ;;
+  wide) frames 1920 1080 0 3090 && film 1920 1080 0 3090 out/pincher-wide.mp4 -i out/pincher-sound.wav $AAC -shortest ;;
   # Six silent seconds: the license, the pen, and the signature held still.
-  loop) frames 1280 720 1560 1920 1794 && film 1280 720 1560 1920 out/pincher-loop.mp4 ;;
+  loop) frames 1280 720 1680 2040 1914 && film 1280 720 1680 2040 out/pincher-loop.mp4 ;;
   # The name, for link previews.
   still)
-    MANY=256 JOBS=1 frames 1280 640 540 541
-    "$FFMPEG" -v error -y -f rawvideo -pix_fmt rgb24 -s 1280x640 -i "$FRAMES/540.rgb" -frames:v 1 out/pincher-still.png
+    MANY=256 JOBS=1 frames 1280 640 660 661
+    "$FFMPEG" -v error -y -f rawvideo -pix_fmt rgb24 -s 1280x640 -i "$FRAMES/660.rgb" -frames:v 1 out/pincher-still.png
     ;;
-  *) sed -n '2,12p' "$0" ;;
+  *) sed -n '2,14p' "$0" ;;
 esac

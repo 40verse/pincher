@@ -1,0 +1,619 @@
+namespace ad
+
+// The liquid in the opening shot, worked out rather than drawn.
+//
+// The space is a box of cells. Each cell on or under the surface holds how much
+// liquid is moving each of 19 ways, and every step it passes that on to its
+// neighbours and settles what it was handed: a lattice Boltzmann method. A cell
+// on the surface also knows how full it is. The curve of the surface is measured
+// from those fills and pulls on the liquid, which is what makes a crown, and
+// what breaks its rim into drops. The air is left out.
+
+const WAYS: u64 = 19
+/// Way `i` and way `back(i)` are opposite.
+const CX: [i64; 19] = [0, 1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0]
+const CY: [i64; 19] = [0, 0, 0, 1, -1, 0, 0, 1, -1, -1, 1, 0, 0, 0, 0, 1, -1, 1, -1]
+const CZ: [i64; 19] = [0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 1, -1, -1, 1, 1, -1, -1, 1]
+
+/// What a cell is.
+const GAS: u8 = 0
+const FULL: u8 = 1
+const SKIN: u8 = 2
+const ROCK: u8 = 3
+/// Only while a step is being tidied up.
+const DRY: u8 = 4
+const BORN: u8 = 5
+
+/// A cell's floats, plane by plane: 19 ways, how much liquid it holds, and its density.
+const PLANES: u64 = 21
+const HOLDS: u64 = 19
+const DENSE: u64 = 20
+
+struct Sea {
+    /// Cells across (and deep), and up.
+    w: u64,
+    h: u64,
+    a: Vec<f32>,
+    b: Vec<f32>,
+    flag: Vec<u8>,
+    fill: Vec<f32>,
+    /// The highest layer with liquid in it.
+    top: u64,
+    /// How thick the liquid is (1/2 is water without end), the pull of its surface, and its weight.
+    tau: f32,
+    pull: f32,
+    weight: f32,
+}
+
+@inline
+fn back(i: u64) -> u64 { if i == 0 { 0 } else { ((i - 1) ^ 1) + 1 } }
+
+@inline
+fn share(i: u64) -> f32 { if i == 0 { 0.33333334 } else if i < 7 { 0.055555556 } else { 0.027777778 } }
+
+/// What way `i` holds when the liquid is at rest with itself, less its share of 1.
+@inline
+fn calm(i: u64, d: f32, u: V) -> f32 {
+    let c = CX[i].to_f32() * u.x + CY[i].to_f32() * u.y + CZ[i].to_f32() * u.z
+    share(i) * (d + (1.0 + d) * (3.0 * c + 4.5 * c * c - 1.5 * u.dot(u)))
+}
+
+/// One coordinate, one cell on or back, round the box.
+@inline
+fn wrap(x: u64, by: i64, w: u64) -> u64 {
+    if by == 0 { x } else if by > 0 { if x + 1 == w { 0 } else { x + 1 } } else if x == 0 { w - 1 } else { x - 1 }
+}
+
+@inline
+fn lift(z: u64, by: i64) -> u64 { if by == 0 { z } else if by > 0 { z + 1 } else { z - 1 } }
+
+/// How far from the middle of a unit cell a flat cut lies that leaves `fill` of
+/// it on the near side. `n` is the cut's direction, a unit vector.
+fn cut_at(fill: f32, n: V) -> f32 {
+    let ax = std.f32.abs(n.x)
+    let ay = std.f32.abs(n.y)
+    let az = std.f32.abs(n.z)
+    let sum = ax + ay + az
+    let lo = std.f32.max(0.02, std.f32.min(ax, std.f32.min(ay, az)) / sum)
+    let hi = std.f32.max(ax, std.f32.max(ay, az)) / sum
+    let mid = std.f32.max(0.02, 1.0 - lo - hi)
+    let hi = 1.0 - lo - mid
+    let want = std.f32.min(fill, 1.0 - fill)
+    // The corner of a box cut off at `d` is a cube, less the parts outside the box.
+    let six = 6.0 * lo * mid * hi
+    let d = if want > 0.15 { 0.5 - (0.5 - want) * hi } else { std.f32.min(0.5, std.f32.cbrt(want * six) + 0.02) }
+    for _k in 0..4 {
+        let p = std.f32.max(0.0, d - lo)
+        let q = std.f32.max(0.0, d - mid)
+        let r = std.f32.max(0.0, d - hi)
+        let s = std.f32.max(0.0, d - lo - mid)
+        let much = d * d * d - p * p * p - q * q * q - r * r * r + s * s * s - want * six
+        let rate = 3.0 * (d * d - p * p - q * q - r * r + s * s)
+        d = std.f32.clamp(d - much / std.f32.max(rate, 0.0001), 0.0, 0.5)
+    }
+    let off = (0.5 - d) * sum
+    if fill < 0.5 { 0.0 - off } else { off }
+}
+
+/// How sharply the surface bends in a cell: more than nothing where it bulges.
+/// `near` is the fill of the 27 cells round it, x first, then y, then z.
+fn bend(near: [f32; 27]) -> f32 {
+    let g = ZERO
+    for k in 0..27 {
+        let x = (k % 3).to_f32() - 1.0
+        let y = (k / 3 % 3).to_f32() - 1.0
+        let z = (k / 9).to_f32() - 1.0
+        let far = x * x + y * y + z * z
+        if far == 0.0 { continue }
+        let m = near[k] * (if far < 1.5 { 4.0 } else if far < 2.5 { 2.0 } else { 1.0 })
+        g = g.sub(v(x * m, y * m, z * m))
+    }
+    if g.dot(g) < 1.0e-8 { return 0.0 }
+    let n = g.unit()
+    let (r, u) = sides(n)
+    let here = cut_at(near[13], n)
+    // The best bowl through the cut in each cell round about: z = a x² + b y² + c x y + d x + e y.
+    let m: [f32; 25] = [0.0; 25]
+    let t: [f32; 5] = [0.0; 5]
+    let many: u64 = 0
+    for k in 0..27 {
+        if k == 13 || near[k] <= 0.0 || near[k] >= 1.0 { continue }
+        let e = v((k % 3).to_f32() - 1.0, (k / 3 % 3).to_f32() - 1.0, (k / 9).to_f32() - 1.0)
+        let x = e.dot(r)
+        let y = e.dot(u)
+        let z = e.dot(n) + cut_at(near[k], n) - here
+        // Another sheet of liquid, or its other side.
+        if std.f32.abs(z) > 1.6 { continue }
+        let row: [f32; 5] = [x * x, y * y, x * y, x, y]
+        for i in 0..5 {
+            for j in 0..5 { m[i * 5 + j] = m[i * 5 + j] + row[i] * row[j] }
+            t[i] = t[i] + row[i] * z
+        }
+        many = many + 1
+    }
+    if many < 5 { return 0.0 }
+    for i in 0..5 { m[i * 6] = m[i * 6] + 0.02 }
+    for i in 0..5 {
+        for j in i + 1..5 {
+            let k = m[j * 5 + i] / m[i * 6]
+            for q in i..5 { m[j * 5 + q] = m[j * 5 + q] - k * m[i * 5 + q] }
+            t[j] = t[j] - k * t[i]
+        }
+    }
+    for back_ in 0..5 {
+        let i = 4 - back_
+        for q in i + 1..5 { t[i] = t[i] - m[i * 5 + q] * t[q] }
+        t[i] = t[i] / m[i * 6]
+    }
+    let s = 1.0 + t[3] * t[3] + t[4] * t[4]
+    let k = 2.0 * (t[0] * (1.0 + t[4] * t[4]) + t[1] * (1.0 + t[3] * t[3]) - t[2] * t[3] * t[4]) / (s * std.f32.sqrt(s))
+    std.f32.clamp(0.0 - k, -1.0, 1.0)
+}
+
+/// One step for every cell with liquid in it: from `from` into `to`.
+fn flow(from: [f32], mut to: Vec<f32>, flag: [u8], fill: [f32], w: u64, h: u64, top: u64, tau: f32, pull: f32, weight: f32) needs { std.tasks.Tasks } {
+    let n = w * h
+    let slab_ = n * PLANES
+    // Slices stand upright, so that each has its share of the surface.
+    std.tasks.par_for_chunks_mut(mut to, slab_, |y, mut o| {
+        let eight = Eight { w, h, y, tau: std.simd.f32x8.splat(tau), weight }
+        for z in 1..top + 1 {
+          let done: u64 = 0
+          for x in 0..w {
+            if x < done { continue }
+            let c = z * w + x
+            let kind = flag[y * n + c]
+            if kind != FULL && kind != SKIN { continue }
+            if kind == FULL && x > 0 && x + 9 < w && all_full(flag, y * n + c) {
+                eight.step(from, mut o, x, z)
+                done = x + 8
+                continue
+            }
+            let here = y * slab_ + c
+            let g: [f32; 19] = [0.0; 19]
+            g[0] = from[here]
+            let holds = from[here + HOLDS * n]
+            if kind == FULL {
+                for i in 1..WAYS {
+                    let zz = lift(z, 0 - CZ[i])
+                    g[i] = if zz == 0 { from[here + back(i) * n] } else {
+                        from[wrap(y, 0 - CY[i], w) * slab_ + i * n + zz * w + wrap(x, 0 - CX[i], w)]
+                    }
+                }
+            } else {
+                // The surface: the air pushes back with its own pressure, and the curve adds to it.
+                let d: f32 = 0.0
+                let u = ZERO
+                for i in 0..WAYS {
+                    let f = from[here + i * n]
+                    d = d + f
+                    u = u.add(v(CX[i].to_f32() * f, CY[i].to_f32() * f, CZ[i].to_f32() * f))
+                }
+                u = u.by(1.0 / (1.0 + d))
+                let near: [f32; 27] = [0.0; 27]
+                for k in 0..27 {
+                    let zz = std.num.max(z + k / 9, 2) - 1
+                    near[k] = fill[wrap(y, (k / 3 % 3).to_i64() - 1, w) * n + zz * w + wrap(x, (k % 3).to_i64() - 1, w)]
+                }
+                let push = 3.0 * pull * bend(near)
+                for i in 1..WAYS {
+                    let j = back(i)
+                    let out = from[here + j * n]
+                    let zz = lift(z, 0 - CZ[i])
+                    if zz == 0 {
+                        g[i] = out
+                        continue
+                    }
+                    let yy = wrap(y, 0 - CY[i], w)
+                    let s = zz * w + wrap(x, 0 - CX[i], w)
+                    let who = flag[yy * n + s]
+                    if who == GAS {
+                        g[i] = calm(i, push, u) + calm(j, push, u) - out
+                        continue
+                    }
+                    g[i] = from[yy * slab_ + i * n + s]
+                    holds = holds + (g[i] - out) * (if who == FULL { 1.0 } else { 0.5 * (fill[yy * n + s] + fill[y * n + c]) })
+                }
+            }
+
+            // What it was handed: how much, which way, and how it strains.
+            let d = g[0] + g[1] + g[2] + g[3] + g[4] + g[5] + g[6] + g[7] + g[8] + g[9] + g[10] + g[11] + g[12] + g[13] + g[14] + g[15] + g[16] + g[17] + g[18]
+            let rho = 1.0 + d
+            let u = v(
+                g[1] - g[2] + g[7] - g[8] + g[9] - g[10] + g[11] - g[12] + g[13] - g[14],
+                g[3] - g[4] + g[7] - g[8] - g[9] + g[10] + g[15] - g[16] + g[17] - g[18],
+                g[5] - g[6] + g[11] - g[12] - g[13] + g[14] + g[15] - g[16] - g[17] + g[18],
+            ).by(1.0 / rho)
+            let fast = u.dot(u)
+            // Nothing here should ever move this fast. A lone cell can.
+            if fast > 0.09 {
+                u = u.by(0.3 / std.f32.sqrt(fast))
+                fast = 0.09
+            }
+            let third = d / 3.0
+            let xx = g[1] + g[2] + g[7] + g[8] + g[9] + g[10] + g[11] + g[12] + g[13] + g[14] - third - rho * u.x * u.x
+            let yy = g[3] + g[4] + g[7] + g[8] + g[9] + g[10] + g[15] + g[16] + g[17] + g[18] - third - rho * u.y * u.y
+            let zz = g[5] + g[6] + g[11] + g[12] + g[13] + g[14] + g[15] + g[16] + g[17] + g[18] - third - rho * u.z * u.z
+            let xy = g[7] + g[8] - g[9] - g[10] - rho * u.x * u.y
+            let xz = g[11] + g[12] - g[13] - g[14] - rho * u.x * u.z
+            let yz = g[15] + g[16] - g[17] - g[18] - rho * u.y * u.z
+            let much = std.f32.sqrt(xx * xx + yy * yy + zz * zz + 2.0 * (xy * xy + xz * xz + yz * yz))
+            // Eddies too small for the cells thicken the liquid a little.
+            let t = 0.5 * (tau + std.f32.sqrt(tau * tau + 0.36 * much / rho))
+            let keep = 1.0 - 1.0 / t
+            let trace = (xx + yy + zz) / 3.0
+            for i in 0..WAYS {
+                let cx = CX[i].to_f32()
+                let cy = CY[i].to_f32()
+                let cz = CZ[i].to_f32()
+                let k = cx * u.x + cy * u.y + cz * u.z
+                let strain = cx * cx * xx + cy * cy * yy + cz * cz * zz + 2.0 * (cx * cy * xy + cx * cz * xz + cy * cz * yz) - trace
+                o[i * n + c] = share(i) * (d + rho * (3.0 * k + 4.5 * k * k - 1.5 * fast - 3.0 * cz * weight) + keep * 4.5 * strain)
+            }
+            o[HOLDS * n + c] = if kind == FULL { rho } else { holds }
+            o[DENSE * n + c] = rho
+          }
+        }
+    })
+}
+
+@inline
+fn all_full(flag: [u8], at: u64) -> bool {
+    let k = flag[at] & flag[at + 1] & flag[at + 2] & flag[at + 3] & flag[at + 4] & flag[at + 5] & flag[at + 6] & flag[at + 7]
+    let q = flag[at] | flag[at + 1] | flag[at + 2] | flag[at + 3] | flag[at + 4] | flag[at + 5] | flag[at + 6] | flag[at + 7]
+    k == FULL && q == FULL
+}
+
+/// The same step for eight cells side by side, all of them under the surface.
+@derive(Copy)
+struct Eight {
+    w: u64,
+    h: u64,
+    y: u64,
+    tau: simd<f32, 8>,
+    weight: f32,
+}
+
+fn Eight.step(e: Eight, from: [f32], mut o: [f32], x: u64, z: u64) {
+    let w = e.w
+    let n = w * e.h
+    let c = z * w + x
+    let here = e.y * n * PLANES + c
+    let g: [simd<f32, 8>; 19] = [std.simd.f32x8.splat(0.0); 19]
+    g[0] = std.simd.f32x8.load_slice(from, here)
+    for i in 1..WAYS {
+        let zz = lift(z, 0 - CZ[i])
+        g[i] = std.simd.f32x8.load_slice(from, if zz == 0 { here + back(i) * n } else {
+            wrap(e.y, 0 - CY[i], w) * n * PLANES + i * n + zz * w + (x.to_i64() - CX[i]).to_u64()
+        })
+    }
+    let px = g[1] + g[7] + g[9] + g[11] + g[13]
+    let mx = g[2] + g[8] + g[10] + g[12] + g[14]
+    let py = g[3] + g[7] + g[10] + g[15] + g[17]
+    let my = g[4] + g[8] + g[9] + g[16] + g[18]
+    let pz = g[5] + g[11] + g[14] + g[15] + g[18]
+    let mz = g[6] + g[12] + g[13] + g[16] + g[17]
+    let d = px + mx + g[0] + g[3] + g[4] + g[5] + g[6] + g[15] + g[16] + g[17] + g[18]
+    let one = std.simd.f32x8.splat(1.0)
+    let two = std.simd.f32x8.splat(2.0)
+    let rho = one + d
+    let ux = (px - mx) / rho
+    let uy = (py - my) / rho
+    let uz = (pz - mz) / rho
+    let fast = ux * ux + uy * uy + uz * uz
+    let third = d * std.simd.f32x8.splat(0.33333334)
+    let rx = rho * ux
+    let ry = rho * uy
+    let xx = px + mx - third - rx * ux
+    let yy = py + my - third - ry * uy
+    let zz = pz + mz - third - rho * uz * uz
+    let xy = g[7] + g[8] - g[9] - g[10] - rx * uy
+    let xz = g[11] + g[12] - g[13] - g[14] - rx * uz
+    let yz = g[15] + g[16] - g[17] - g[18] - ry * uz
+    let much = std.simd.f32x8.sqrt(xx * xx + yy * yy + zz * zz + two * (xy * xy + xz * xz + yz * yz))
+    let t = std.simd.f32x8.splat(0.5) * (e.tau + std.simd.f32x8.sqrt(e.tau * e.tau + std.simd.f32x8.splat(0.36) * much / rho))
+    let keep = (one - one / t) * std.simd.f32x8.splat(4.5)
+    let trace = (xx + yy + zz) * std.simd.f32x8.splat(0.33333334)
+    let still = d - std.simd.f32x8.splat(1.5) * rho * fast
+    std.simd.f32x8.store_slice(std.simd.f32x8.splat(0.33333334) * (still - keep * trace), mut o, c)
+    for p in 0..9 {
+        let i = p * 2 + 1
+        let cx = std.simd.f32x8.splat(CX[i].to_f32())
+        let cy = std.simd.f32x8.splat(CY[i].to_f32())
+        let cz = std.simd.f32x8.splat(CZ[i].to_f32())
+        let k = cx * ux + cy * uy + cz * uz
+        let strain = cx * cx * xx + cy * cy * yy + cz * cz * zz + two * (cx * cy * xy + cx * cz * xz + cy * cz * yz) - trace
+        let part = std.simd.f32x8.splat(share(i))
+        let even = part * (still + std.simd.f32x8.splat(4.5) * rho * k * k + keep * strain)
+        let odd = part * std.simd.f32x8.splat(3.0) * rho * (k - cz * std.simd.f32x8.splat(e.weight))
+        std.simd.f32x8.store_slice(even + odd, mut o, i * n + c)
+        std.simd.f32x8.store_slice(even - odd, mut o, (i + 1) * n + c)
+    }
+    std.simd.f32x8.store_slice(rho, mut o, HOLDS * n + c)
+    std.simd.f32x8.store_slice(rho, mut o, DENSE * n + c)
+}
+
+/// Surface cells that have filled up or run dry, slice by slice.
+fn changes(to: [f32], flag: [u8], w: u64, h: u64, top: u64) -> Vec<(Vec<u32>, Vec<u32>)> needs { std.tasks.Tasks } {
+    let n = w * h
+    let slices = Vec.new<u64>()
+    for y in 0..w { slices.push(y) }
+    std.tasks.par_map_dynamic(slices, 4, |y| {
+        let full = Vec.new<u32>()
+        let dry_ = Vec.new<u32>()
+        for c in w..w * (top + 1) {
+            if flag[y * n + c] != SKIN { continue }
+            let holds = to[y * n * PLANES + HOLDS * n + c]
+            let rho = to[y * n * PLANES + DENSE * n + c]
+            if holds > 1.001 * rho { full.push((y * n + c).to_u32()) }
+            else if holds < -0.001 * rho { dry_.push((y * n + c).to_u32()) }
+            else {
+                // A crumb with no liquid by it, or a hole with no air by it.
+                let wet: u64 = 0
+                let damp: u64 = 0
+                let air: u64 = 0
+                for i in 1..WAYS {
+                    let k = flag[wrap(y, CY[i], w) * n + lift(c / w, CZ[i]) * w + wrap(c % w, CX[i], w)]
+                    if k == FULL { wet = wet + 1 } else if k == SKIN { damp = damp + 1 } else if k == GAS { air = air + 1 }
+                }
+                if wet == 0 && (holds < 0.1 * rho || damp < 4) { dry_.push((y * n + c).to_u32()) }
+                else if air == 0 && holds > 0.9 * rho { full.push((y * n + c).to_u32()) }
+            }
+        }
+        (move full, move dry_)
+    })
+}
+
+@inline
+fn Sea.beside(s: Sea, at: u64, i: u64) -> u64 {
+    let n = s.w * s.h
+    let c = at % n
+    wrap(at / n, CY[i], s.w) * n + lift(c / s.w, CZ[i]) * s.w + wrap(c % s.w, CX[i], s.w)
+}
+
+/// Where a cell's float `k` is.
+@inline
+fn slot(at: u64, k: u64, n: u64) -> u64 { at / n * n * PLANES + k * n + at % n }
+
+/// Moves the surface: full cells join the liquid, dry ones the air, and the
+/// surface closes round them. What is left over goes to the neighbours.
+fn Sea.tidy(mut s: Sea, mut to: Vec<f32>) needs { std.tasks.Tasks } {
+    let n = s.w * s.h
+    let list = changes(to, s.flag, s.w, s.h, s.top)
+    let born = Vec.new<u64>()
+    for l in list { for c in l.1 { s.flag[c.to_u64()] = DRY } }
+    for l in list { for c in l.0 {
+        let at = c.to_u64()
+        s.flag[at] = FULL
+        for i in 1..WAYS {
+            let b = s.beside(at, i)
+            if s.flag[b] == GAS && b % n / s.w + 2 < s.h {
+                s.flag[b] = BORN
+                born.push(b)
+            } else if s.flag[b] == DRY { s.flag[b] = SKIN }
+        }
+    } }
+    for l in list { for c in l.1 {
+        let at = c.to_u64()
+        if s.flag[at] != DRY { continue }
+        for i in 1..WAYS {
+            let b = s.beside(at, i)
+            if s.flag[b] == FULL { s.flag[b] = SKIN }
+        }
+    } }
+    // New surface moves with what is round it.
+    for at in born {
+        let d: f32 = 0.0
+        let u = ZERO
+        let k: f32 = 0.0
+        for i in 1..WAYS {
+            let b = s.beside(at, i)
+            if s.flag[b] != FULL && s.flag[b] != SKIN { continue }
+            let rho = to[slot(b, DENSE, n)]
+            let p = ZERO
+            for j in 1..WAYS {
+                let f = to[slot(b, j, n)]
+                p = p.add(v(CX[j].to_f32() * f, CY[j].to_f32() * f, CZ[j].to_f32() * f))
+            }
+            u = u.add(p.by(1.0 / rho))
+            d = d + rho - 1.0
+            k = k + 1.0
+        }
+        if k > 0.0 {
+            u = u.by(1.0 / k)
+            d = d / k
+        }
+        for i in 0..WAYS { to[slot(at, i, n)] = calm(i, d, u) }
+        to[slot(at, HOLDS, n)] = 0.0
+        to[slot(at, DENSE, n)] = 1.0 + d
+        s.top = std.num.max(s.top, at % n / s.w)
+    }
+    for at in born { s.flag[at] = SKIN }
+    for l in list {
+        for c in l.1 {
+            let at = c.to_u64()
+            if s.flag[at] == DRY { s.flag[at] = GAS }
+        }
+    }
+    for l in list { for way in 0..2 { for c in (if way == 0 { l.0.view_of() } else { l.1.view_of() }) {
+        let at = c.to_u64()
+        let rest = to[slot(at, HOLDS, n)]
+        if s.flag[at] == FULL || way == 0 {
+            let rho = to[slot(at, DENSE, n)]
+            to[slot(at, HOLDS, n)] = rho
+            rest = rest - rho
+            s.fill[at] = 1.0
+        } else if s.flag[at] == GAS { s.fill[at] = 0.0 } else { continue }
+        let k: f32 = 0.0
+        for i in 1..WAYS { if s.flag[s.beside(at, i)] == SKIN { k = k + 1.0 } }
+        if k == 0.0 { continue }
+        for i in 1..WAYS {
+            let b = s.beside(at, i)
+            if s.flag[b] == SKIN {
+                let q = slot(b, HOLDS, n)
+                to[q] = to[q] + rest / k
+            }
+        }
+    } } }
+    s.let_out(mut to)
+    let flag = s.flag.view_of()
+    let top = s.top
+    let from = to.view_of()
+    let w = s.w
+    std.tasks.par_for_chunks_mut(mut s.fill, n, |y, mut o| {
+        for c in w..w * (top + 1) {
+            if flag[y * n + c] == SKIN {
+                o[c] = std.f32.clamp(from[y * n * PLANES + HOLDS * n + c] / from[y * n * PLANES + DENSE * n + c], 0.0, 1.0)
+            }
+        }
+    })
+}
+
+/// The box has no lid. What climbs that high is gone, out of the picture.
+fn Sea.let_out(mut s: Sea, mut to: Vec<f32>) {
+    let n = s.w * s.h
+    let rim = s.h - 5
+    if s.top < rim { return }
+    for y in 0..s.w { for c in rim * s.w..n {
+        let at = y * n + c
+        if c >= (rim + 1) * s.w {
+            s.flag[at] = GAS
+            s.fill[at] = 0.0
+        } else if s.flag[at] == FULL {
+            s.flag[at] = SKIN
+            to[slot(at, HOLDS, n)] = to[slot(at, DENSE, n)]
+        }
+    } }
+    s.top = rim
+}
+
+/// The splash in the opening. The box is wide enough that no bead reaches a side before the cut.
+const SPLASH: Fall = Fall { fine: 64.0, across: 10.0, up: 5.0, deep: 0.35, speed: 0.05, thin: 1200.0, weak: 600.0, heavy: 0.01 }
+
+/// Still liquid is never quite still. How high it stands under the drop, `t` seconds after the landing, in drops.
+fn ripple(x: f32, y: f32, t: f32) -> f32 {
+    let sum: f32 = 0.0
+    let near = std.f32.exp((x * x + y * y) / -1.2)
+    if near < 0.01 { return 0.0 }
+    for k in 0..24 {
+        let kx = std.f32.floor(swing(k, 301) * 31.0) / SPLASH.across * 6.2831853
+        let ky = std.f32.floor(swing(k, 302) * 31.0) / SPLASH.across * 6.2831853
+        sum = sum + std.f32.sin(kx * (x + SPLASH.across * 0.5) + ky * (y + SPLASH.across * 0.5) + 6.28 * chance(k, 303) + t * 1.1 * std.f32.sqrt(kx * kx + ky * ky))
+    }
+    0.0022 * sum * near
+}
+
+/// The drop, just above a pool, on its way down at `speed`. All lengths are in drops across.
+@derive(Copy)
+struct Fall {
+    /// Cells to one drop.
+    fine: f32,
+    across: f32,
+    up: f32,
+    deep: f32,
+    speed: f32,
+    /// How thin the liquid is, and how weak its skin: both are large for a big, fast drop.
+    thin: f32,
+    weak: f32,
+    /// Its weight against its speed.
+    heavy: f32,
+}
+
+fn Sea.new(f: Fall, shape: Drop) -> Sea {
+    let w = (f.across * f.fine).to_u64()
+    let h = (f.up * f.fine).to_u64()
+    let n = w * h
+    let s = Sea {
+        w,
+        h,
+        a: Vec.filled(n * w * PLANES, 0.0),
+        b: Vec.filled(n * w * PLANES, 0.0),
+        flag: Vec.filled(n * w, GAS),
+        fill: Vec.filled(n * w, 0.0),
+        top: 0,
+        tau: 0.5 + 3.0 * f.speed * f.fine / f.thin,
+        pull: f.speed * f.speed * f.fine / f.weak,
+        weight: f.speed * f.speed / f.fine * f.heavy,
+    }
+    let deep = f.deep * f.fine + 1.0
+    let r = f.fine * 0.5
+    let mid = v(w.to_f32() * 0.5, w.to_f32() * 0.5, deep + r * shape.foot() + 2.0)
+    for at in 0..n * w {
+        let z = at % n / w
+        if z == 0 {
+            s.flag[at] = ROCK
+            continue
+        }
+        let p = v((at % w).to_f32() + 0.5, (at / n).to_f32() + 0.5, z.to_f32() + 0.5)
+        if p.z > deep + 3.0 && p.sub(mid).dot(p.sub(mid)) > 4.0 * r * r { continue }
+        let q = p.sub(mid)
+        let wave = f.fine * ripple(q.x / f.fine, q.y / f.fine, 0.0)
+        let drop_ = shape.depth(q.by(1.0 / r)) * r
+        let full = std.f32.clamp(std.f32.max(deep + wave - p.z, drop_) + 0.5, 0.0, 1.0)
+        if full <= 0.0 { continue }
+        s.fill[at] = full
+        s.flag[at] = if full >= 1.0 { FULL } else { SKIN }
+        s.top = std.num.max(s.top, z)
+        let u = ZERO
+        let d = s.weight * 3.0 * std.f32.max(0.0, deep - p.z)
+        if p.z > deep + 1.0 {
+            // It turns and trembles a little inside, as real ones do.
+            u = v(0.02 * std.f32.sin(q.y * 0.31 + 1.0) + 0.015 * std.f32.sin(q.z * 0.23), 0.02 * std.f32.sin(q.x * 0.27 + 2.0) + 0.015 * std.f32.sin(q.z * 0.29 + 1.0), -1.0).by(f.speed)
+            d = 3.0 * s.pull * 2.0 / r
+        }
+        for i in 0..WAYS { s.a[slot(at, i, n)] = calm(i, d, u) }
+        s.a[slot(at, HOLDS, n)] = full * (1.0 + d)
+        s.a[slot(at, DENSE, n)] = 1.0 + d
+    }
+    // Liquid never touches the air without a surface between.
+    for at in 0..n * w {
+        if s.flag[at] != FULL { continue }
+        for i in 1..WAYS { if s.flag[s.beside(at, i)] == GAS { s.flag[at] = SKIN } }
+    }
+    s
+}
+
+fn Sea.step(mut s: Sea, odd: bool) needs { std.tasks.Tasks } {
+    // The two halves take turns: one is read while the other is written.
+    let from = std.mem.take(mut s.a)
+    let to = std.mem.take(mut s.b)
+    if odd { std.mem.swap(mut from, mut to) }
+    flow(from, mut to, s.flag, s.fill, s.w, s.h, s.top, s.tau, s.pull, s.weight)
+    s.tidy(mut to)
+    if odd { std.mem.swap(mut from, mut to) }
+    s.a = move from
+    s.b = move to
+}
+
+/// All the liquid there is, counted in full cells.
+fn Sea.total(s: Sea, odd: bool) -> f64 {
+    let n = s.w * s.h
+    let sum: f64 = 0.0
+    for at in 0..n * s.w {
+        if s.flag[at] == FULL || s.flag[at] == SKIN { sum = sum + (if odd { s.b[slot(at, HOLDS, n)] } else { s.a[slot(at, HOLDS, n)] }).to_f64() }
+    }
+    sum
+}
+
+/// Works out the splash and writes one file for each moment: how full every cell is, from 0 to 255.
+fn pour(out: str, f: Fall, shape: Drop, times: [f32]) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let s = Sea.new(f, shape)
+    let w = s.w
+    let n = w * s.h
+    let one = f.fine / f.speed
+    let steps: u64 = 0
+    let from_ = std.perf.now_ns()
+    for k in 0..times.len() {
+        while steps.to_f32() < times[k] * one {
+            s.step(steps % 2 == 1)
+            steps = steps + 1
+        }
+        let b = Vec.with_capacity<u8>(w * w * (s.top + 2) + 4)
+        for x in [w % 256, w / 256, f.fine.to_u64(), 0] { b.push(x.to_u8()) }
+        for z in 0..std.num.min(s.top + 2, s.h) { for y in 0..w { for x in 0..w {
+            b.push(if z == 0 { 255 } else { (s.fill[y * n + z * w + x] * 255.0 + 0.5).to_u8() })
+        } } }
+        std.sys.Fs.write("$out/$k.vol", b)?
+        std.sys.Stdio.eprintln("$k: ${times[k]} drops, step $steps, top ${s.top}, holds ${s.total(steps % 2 == 1)}, ${(std.perf.now_ns() - from_) / 1000000000} s")
+    }
+}

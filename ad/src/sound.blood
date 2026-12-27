@@ -223,8 +223,9 @@ fn score(out: str, voice: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.s
     hits.boom(LAND, 1.0, 190.0, 34.0, 1.2)
     hits.burst(LAND, 0.75, 1100.0, 260.0, 0.8, 0.22, 0.0, 150)
     air.drip(LAND, 1.0, 0.7, 0.0)
-    for i in 0..16 { hits.drip(LAND + 0.08 + 0.34 * chance(i, 151), 0.10 + 0.20 * chance(i, 152), 0.8 + 0.9 * chance(i, 153), swing(i, 154) * 0.9) }
-    air.rush(LAND + 0.15, CLAIM, 0.60, 260.0, 6400.0)
+    for i in 0..22 { hits.drip(LAND + 0.08 + 1.05 * chance(i, 151), 0.10 + 0.20 * chance(i, 152), 0.8 + 0.9 * chance(i, 153), swing(i, 154) * 0.9) }
+    air.rush(LAND + 0.05, CLAIM - 0.20, 0.16, 180.0, 1300.0)
+    air.rush(CLAIM - 0.50, CLAIM, 0.62, 260.0, 6400.0)
 
     // The claim: a blow to the beat, the last one hardest, and wet.
     for n in 0..4 {
@@ -242,7 +243,9 @@ fn score(out: str, voice: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.s
     air.rush(NAME - 0.42, NAME, 0.65, 300.0, 6800.0)
     hits.boom(NAME, 1.0, 230.0, 36.7, 1.4)
     hits.burst(NAME, 1.1, 2100.0, 450.0, 0.8, 0.26, 0.0, 61)
-    hits.boom(NAME + 0.5, 0.80, 220.0, 41.0, 0.6)
+    hits.boom(NAME + 0.5, 0.60, 220.0, 41.0, 0.45)
+    hits.boom(NAME + 1.0, 0.95, 225.0, 38.0, 0.9)
+    hits.burst(NAME + 1.0, 0.8, 1700.0, 500.0, 0.8, 0.18, 0.0, 65)
     air.rush(REVEAL - 0.34, REVEAL, 0.55, 300.0, 6000.0)
     hits.boom(REVEAL, 1.0, 225.0, 36.7, 1.3)
     hits.burst(REVEAL, 1.0, 1900.0, 500.0, 0.8, 0.22, 0.0, 63)
@@ -252,7 +255,7 @@ fn score(out: str, voice: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.s
     hits.snip(REVEAL + 2.0, 0.55)
     hits.boom(TOOL, 0.80, 205.0, 41.0, 0.7)
     hits.burst(TOOL, 0.6, 1700.0, 600.0, 0.9, 0.12, 0.0, 64)
-    hits.boom(TOOL + 1.0, 0.55, 180.0, 46.0, 0.35)
+    hits.boom(TOOL + 1.25, 0.55, 180.0, 46.0, 0.35)
     air.rush(WHY - 0.34, WHY, 0.55, 260.0, 5200.0)
 
     // Why. Four taps, and in on the picture until its pixels show.
@@ -356,8 +359,12 @@ fn score(out: str, voice: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.s
     hits.snip(WHOLE, 0.45)
     hits.boom(WHOLE + 0.5, 0.85, 210.0, 41.0, 0.7)
     hits.burst(WHOLE + 0.5, 0.65, 1700.0, 600.0, 0.9, 0.13, 0.0, 121)
-    hits.boom(WHOLE + 0.75, 0.75, 210.0, 36.7, 1.5)
-    hits.burst(WHOLE + 0.75, 0.55, 1500.0, 500.0, 0.9, 0.13, 0.0, 122)
+    hits.boom(WHOLE + 1.5, 0.95, 220.0, 38.0, 0.9)
+    hits.burst(WHOLE + 1.5, 0.75, 1800.0, 500.0, 0.9, 0.16, 0.0, 122)
+    air.rush(WHOLE + 2.4, WHOLE + 3.0, 0.50, 240.0, 6000.0)
+    hits.boom(WHOLE + 3.0, 1.0, 230.0, 32.7, 2.0)
+    hits.burst(WHOLE + 3.0, 1.0, 1900.0, 380.0, 0.8, 0.28, 0.0, 123)
+    hits.snip(WHOLE + 3.0, 0.6)
     air.growl(WHOLE, END - 0.1, 0.28, 36.7, 0.5, 640.0, -0.7)
 
     // Quiet. A heart, and a pen.
